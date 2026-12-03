@@ -28,8 +28,9 @@ typedef struct tbox_font_face_cache_entry {
 /* One family's resolved font bytes, keyed by (family, bold, italic) --
  * resolved at most once per triple via `resolver`, no matter how many
  * distinct size_px values tbox_font_face_cache_get later loads a
- * tbox_font_face for. `data`/`size` are copied into the cache's arena
- * (tbox_font_face_cache_copy_bytes), same as regular_data/bold_data. */
+ * tbox_font_face for. `data`/`size` point at the cache's single copy of
+ * that file (tbox_font_face_cache_intern_bytes), shared with
+ * regular_data/bold_data and every other blob holding the same bytes. */
 typedef struct tbox_font_face_cache_family_blob {
     char family[TBOX_FONT_FAMILY_CAPACITY];
     int weight;
@@ -73,6 +74,32 @@ static void *tbox_font_face_cache_copy_bytes(tbox_arena *arena, const void *data
     return copy;
 }
 
+static bool tbox_font_face_cache_same_bytes(const void *stored, size_t stored_size, const void *data, size_t size) {
+    return stored != NULL && stored_size == size && (stored == data || memcmp(stored, data, size) == 0);
+}
+
+/* The cache's copy of `data`: an existing one when regular_data, bold_data
+ * or a family blob already holds the same bytes, else a new copy in the
+ * arena. A font file is usually reached many ways (the regular and bold
+ * defaults, each weight and family name the resolver maps to it, the same
+ * @font-face url twice), and it is the largest thing the cache keeps; the
+ * faces borrow these bytes (tbox_font_face_load_borrowed), so one copy per
+ * file serves every size too. The bytes are compared once per new
+ * (family, weight, style) -- never per frame. */
+static const void *tbox_font_face_cache_intern_bytes(tbox_font_face_cache *cache, const void *data, size_t size) {
+    if (tbox_font_face_cache_same_bytes(cache->regular_data, cache->regular_size, data, size))
+        return cache->regular_data;
+    if (tbox_font_face_cache_same_bytes(cache->bold_data, cache->bold_size, data, size))
+        return cache->bold_data;
+    size_t blob_count = tbox_vector_length(&cache->family_blobs);
+    for (size_t i = 0; i < blob_count; i++) {
+        const tbox_font_face_cache_family_blob *blob = tbox_vector_at(&cache->family_blobs, i);
+        if (!blob->missing && tbox_font_face_cache_same_bytes(blob->data, blob->size, data, size))
+            return blob->data;
+    }
+    return tbox_font_face_cache_copy_bytes(&cache->arena, data, size);
+}
+
 tbox_font_face_cache *tbox_font_face_cache_create(const void *regular_data, size_t regular_size, const void *bold_data, size_t bold_size, tbox_font_resolver_fn resolver, void *resolver_userdata, tbox_destroy_notify resolver_destroy) {
     tbox_font_face_cache *cache = malloc(sizeof(*cache));
     if (cache == NULL) {
@@ -85,22 +112,34 @@ tbox_font_face_cache *tbox_font_face_cache_create(const void *regular_data, size
         return NULL;
     }
 
-    cache->regular_data = tbox_font_face_cache_copy_bytes(&cache->arena, regular_data, regular_size);
-    cache->bold_data    = tbox_font_face_cache_copy_bytes(&cache->arena, bold_data, bold_size);
-    if (cache->regular_data == NULL || cache->bold_data == NULL) {
+    tbox_vector_init(&cache->family_blobs, &cache->arena, sizeof(tbox_font_face_cache_family_blob), 0);
+    /* NULL bytes: that default variant is resolved on demand instead. */
+    cache->regular_data = NULL;
+    cache->regular_size = 0;
+    cache->bold_data    = NULL;
+    cache->bold_size    = 0;
+    bool failed         = false;
+    if (regular_data != NULL) {
+        cache->regular_data = tbox_font_face_cache_intern_bytes(cache, regular_data, regular_size);
+        cache->regular_size = regular_size;
+        failed              = cache->regular_data == NULL;
+    }
+    if (!failed && bold_data != NULL) {
+        cache->bold_data = tbox_font_face_cache_intern_bytes(cache, bold_data, bold_size);
+        cache->bold_size = bold_size;
+        failed           = cache->bold_data == NULL;
+    }
+    if (failed) {
         tbox_arena_destroy(&cache->arena);
         free(cache);
         return NULL;
     }
-    cache->regular_size = regular_size;
-    cache->bold_size    = bold_size;
 
     cache->resolver          = resolver;
     cache->resolver_userdata = resolver_userdata;
     cache->resolver_destroy  = resolver_destroy;
 
     tbox_vector_init(&cache->entries, &cache->arena, sizeof(tbox_font_face_cache_entry), 0);
-    tbox_vector_init(&cache->family_blobs, &cache->arena, sizeof(tbox_font_face_cache_family_blob), 0);
     cache->generation = 0;
 
     return cache;
@@ -108,7 +147,7 @@ tbox_font_face_cache *tbox_font_face_cache_create(const void *regular_data, size
 
 bool tbox_font_face_cache_register(tbox_font_face_cache *cache, tbox_string_view family, int weight, bool italic, const void *data, size_t size) {
     if (cache == NULL || family.size == 0 || family.size >= TBOX_FONT_FAMILY_CAPACITY || data == NULL || size == 0) return false;
-    const void *copy = tbox_font_face_cache_copy_bytes(&cache->arena, data, size);
+    const void *copy = tbox_font_face_cache_intern_bytes(cache, data, size);
     if (copy == NULL) return false;
     tbox_font_face_cache_family_blob *blob = tbox_vector_push(&cache->family_blobs);
     if (blob == NULL) return false;
@@ -138,8 +177,8 @@ void tbox_font_face_cache_destroy(tbox_font_face_cache *cache) {
             tbox_font_face_destroy(entry->face);
     }
 
-    /* Frees the copied regular_data/bold_data buffers and the entries
-     * vector's backing storage too -- both live in this same arena. */
+    /* Frees the font bytes the faces above borrowed and the vectors'
+     * backing storage too -- all live in this same arena. */
     tbox_arena_destroy(&cache->arena);
     free(cache);
 }
@@ -202,7 +241,10 @@ static const tbox_font_face *tbox_font_face_cache_get_one(tbox_font_face_cache *
     const void *data = NULL;
     size_t size      = 0;
 
-    bool preloaded = family_buf[0] == '\0' && !italic && (weight == 400 || weight == 700) && stretch == 100.0;
+    /* regular_data/bold_data are NULL when the default family is resolved
+     * on demand too (tbox_font_face_cache_create). */
+    const void *preloaded_data = bold ? cache->bold_data : cache->regular_data;
+    bool preloaded             = preloaded_data != NULL && family_buf[0] == '\0' && !italic && (weight == 400 || weight == 700) && stretch == 100.0;
     if (preloaded) {
         /* Default family, non-italic -- exactly the original v0..v12
          * behavior, no resolver call: regular_data/bold_data were preloaded
@@ -237,8 +279,6 @@ static const tbox_font_face *tbox_font_face_cache_get_one(tbox_font_face_cache *
             }
         }
 
-        /* The default family at another weight/stretch without a working
-         * resolver still gets its closest preloaded face. */
         bool default_upright = family_buf[0] == '\0' && !italic;
         if (blob == NULL) {
             tbox_font_query query = {
@@ -249,25 +289,33 @@ static const tbox_font_face *tbox_font_face_cache_get_one(tbox_font_face_cache *
                 .stretch = stretch,
             };
 
-            const void *resolved_data = NULL;
-            size_t resolved_size      = 0;
-            if (cache->resolver == NULL || !cache->resolver(cache->resolver_userdata, &query, &resolved_data, &resolved_size)) {
-                if (!default_upright) {
-                    /* Remembered, so the resolver isn't asked again. */
-                    tbox_font_face_cache_family_blob *missing = tbox_vector_push(&cache->family_blobs);
-                    memset(missing, 0, sizeof(*missing));
-                    tbox_utf8_copy_truncated(missing->family, sizeof(missing->family), family);
-                    missing->weight  = weight;
-                    missing->stretch = stretch;
-                    missing->italic  = italic;
-                    missing->missing = true;
-                    return NULL;
-                }
+            const void *resolved_data                 = NULL;
+            size_t resolved_size                      = 0;
+            tbox_font_resolver_release_fn release = NULL;
+            bool resolved                             = cache->resolver != NULL && cache->resolver(cache->resolver_userdata, &query, &resolved_data, &resolved_size, &release);
+            if (!resolved && default_upright) {
                 resolved_data = bold ? cache->bold_data : cache->regular_data;
                 resolved_size = bold ? cache->bold_size : cache->regular_size;
             }
-
-            const void *copied_data = tbox_font_face_cache_copy_bytes(&cache->arena, resolved_data, resolved_size);
+            /* The default family at another weight/stretch keeps its
+             * closest preloaded face when the resolver has none; with
+             * nothing preloaded, it is missing like any other family. */
+            const void *copied_data = resolved_data != NULL ? tbox_font_face_cache_intern_bytes(cache, resolved_data, resolved_size) : NULL;
+            if (resolved && release != NULL)
+                release(cache->resolver_userdata); /* copied: the resolver's bytes may go */
+            if (resolved_data == NULL) {
+                /* Remembered, so the resolver isn't asked again. */
+                tbox_font_face_cache_family_blob *missing = tbox_vector_push(&cache->family_blobs);
+                if (missing == NULL)
+                    return NULL;
+                memset(missing, 0, sizeof(*missing));
+                tbox_utf8_copy_truncated(missing->family, sizeof(missing->family), family);
+                missing->weight  = weight;
+                missing->stretch = stretch;
+                missing->italic  = italic;
+                missing->missing = true;
+                return NULL;
+            }
             if (copied_data == NULL) {
                 return NULL;
             }
@@ -290,7 +338,9 @@ static const tbox_font_face *tbox_font_face_cache_get_one(tbox_font_face_cache *
         size = blob->size;
     }
 
-    tbox_font_face *face = tbox_font_face_load(data, size, size_px);
+    /* The face reads the cache's bytes in place: they live in the arena,
+     * which tbox_font_face_cache_destroy frees only after every face. */
+    tbox_font_face *face = tbox_font_face_load_borrowed(data, size, size_px);
     if (face == NULL) {
         /* Nothing cached on failure -- a later retry with the same
          * parameters tries loading again rather than being stuck. */

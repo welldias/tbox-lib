@@ -126,8 +126,9 @@ typedef struct tbox_test_layout_resolver_state {
     int calls;
 } tbox_test_layout_resolver_state;
 
-static bool tbox_test_layout_resolver(void *userdata, const tbox_font_query *query, const void **out_data, size_t *out_size) {
+static bool tbox_test_layout_resolver(void *userdata, const tbox_font_query *query, const void **out_data, size_t *out_size, tbox_font_resolver_release_fn *out_release) {
     (void)query;
+    (void)out_release;
     tbox_test_layout_resolver_state *state = userdata;
     state->calls++;
     *out_data = state->font_data;

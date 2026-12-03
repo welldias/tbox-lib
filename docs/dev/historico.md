@@ -1841,3 +1841,27 @@ Defeitos apontados pela comparação de todos os fixtures com o Firefox
   `on_click`) para a sua linha, célula e índices. Sem estado no contexto;
   implementação em `tbox_context_controls.c`. Exemplo
   `example/table_demo.c`.
+
+## 2026-11-12 — Bytes de fonte compartilhados no cache de faces
+
+- As faces do `tbox_font_face_cache` deixaram de copiar o arquivo da fonte:
+  leem a cópia do cache (`tbox_font_face_load_borrowed`, interno). O cache
+  guarda uma cópia por conteúdo distinto (`tbox_font_face_cache_intern_bytes`),
+  dividida entre regular, negrito, famílias resolvidas e `@font-face`.
+  `tbox_font_face_load` público continua copiando.
+- No t-explorer (6 tamanhos, pesos 400–700) o módulo de fontes caiu de
+  11,8 MiB para 4,8 MiB de heap; o que resta são as quatro fontes
+  distintas (~2,1 MB), o buffer do resolver Fontconfig e o cache de runs.
+
+## 2026-11-12 — Menos memória em fontes: padrão sob demanda, resolver e runs
+
+- `tbox_font_face_cache_create` aceita `regular`/`bold` `NULL`: a família
+  padrão é resolvida sob demanda pelo resolver. `tbox_app` passa `NULL` e só
+  confere, na criação, que o Fontconfig acha alguma fonte.
+- `tbox_font_resolver_fn` ganhou `tbox_font_resolver_release_fn
+  *out_release`, chamado pelo cache depois de copiar os bytes; nova
+  `tbox_font_source_release` (vtable `release`, implementada pelo
+  Fontconfig). O resolver do `tbox_app` libera o arquivo lido.
+- Cache de runs começa com 32 posições por face em vez de 2048.
+- t-explorer: módulo de fontes 11,8 → 1,9 MiB de heap; heap total
+  25,8 → 15,9 MiB; RSS 42 → 32 MB.

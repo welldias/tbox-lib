@@ -34,10 +34,14 @@ struct tbox_font_face {
     bool kerning_requested; /* font-kerning as asked (the HarfBuzz shaper reads GPOS too) */
     /* FT_New_Memory_Face never copies its input -- it keeps the pointer and
      * reads from it lazily (e.g. cmap parsing on first use), well past this
-     * call returning -- so tbox_font_face must own a copy the caller's
-     * buffer isn't required to outlive. The HarfBuzz shaper reads it too. */
-    void *font_data_copy;
+     * call returning -- so the bytes must outlive the face. The public
+     * tbox_font_face_load owns a malloc'd copy (owns_font_data); faces of a
+     * tbox_font_face_cache borrow the cache's single copy of the file
+     * (tbox_font_face_load_borrowed), which outlives them. The HarfBuzz
+     * shaper reads it too. */
+    const void *font_data;
     size_t font_data_size;
+    bool owns_font_data;
     void *shaper; /* the shaper backend's per-face state, NULL for none */
     /* Shaped runs by (text, letter-spacing, direction): the layout shapes
      * the same words again and again, every frame. Open addressing over
@@ -53,6 +57,12 @@ struct tbox_font_face {
     int32_t **advance_pages;
     size_t advance_page_count;
 };
+
+/* tbox_font_face_load without the copy: the face reads `font_data` in
+ * place, so the caller keeps it valid and unchanged until
+ * tbox_font_face_destroy. Used by tbox_font_face_cache, whose arena holds
+ * one copy per font file for every size and variant loaded from it. */
+tbox_font_face *tbox_font_face_load_borrowed(const void *font_data, size_t size, double size_px);
 
 /* `glyph`'s horizontal advance in 26.6 pixels (FT_LOAD_DEFAULT, as the
  * rasterizer loads it), 0 when it fails to load; cached by the face. */

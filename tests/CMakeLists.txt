@@ -18,6 +18,9 @@ add_executable(tbox_tests ${TBOX_TEST_SOURCES})
 # them on all platforms (notably Windows), whereas a static library always
 # does.
 target_include_directories(tbox_tests PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/external/stb_image)
+# test_font.c reads tbox_font_face fields (src/font/tbox_font_face_internal.h),
+# which include FreeType headers.
+target_link_libraries(tbox_tests PRIVATE Freetype::Freetype)
 
 # test_font.c loads the vendored Liberation Sans Regular by path (same
 # pattern as TBOX_EXAMPLE_HTML_PATH in example/CMakeLists.txt) rather than

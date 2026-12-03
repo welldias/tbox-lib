@@ -37,41 +37,53 @@ static FT_Library tbox_font_ft_library_get(void) {
 }
 
 tbox_font_face *tbox_font_face_load(const void *font_data, size_t size, double size_px) {
-    FT_Library library = tbox_font_ft_library_get();
-    if (library == NULL || font_data == NULL) {
+    if (font_data == NULL) {
         return NULL;
     }
 
-    void *font_data_copy = malloc(size);
+    void *font_data_copy = malloc(size > 0 ? size : 1);
     if (font_data_copy == NULL) {
         return NULL;
     }
     memcpy(font_data_copy, font_data, size);
 
-    FT_Face ft_face;
-    if (FT_New_Memory_Face(library, (const FT_Byte *)font_data_copy, (FT_Long)size, 0, &ft_face) != 0) {
+    tbox_font_face *face = tbox_font_face_load_borrowed(font_data_copy, size, size_px);
+    if (face == NULL) {
         free(font_data_copy);
+        return NULL;
+    }
+    face->owns_font_data = true;
+    return face;
+}
+
+tbox_font_face *tbox_font_face_load_borrowed(const void *font_data, size_t size, double size_px) {
+    FT_Library library = tbox_font_ft_library_get();
+    if (library == NULL || font_data == NULL) {
+        return NULL;
+    }
+
+    FT_Face ft_face;
+    if (FT_New_Memory_Face(library, (const FT_Byte *)font_data, (FT_Long)size, 0, &ft_face) != 0) {
         return NULL;
     }
 
     if (FT_Set_Pixel_Sizes(ft_face, 0, (FT_UInt)(size_px + 0.5)) != 0) {
         FT_Done_Face(ft_face);
-        free(font_data_copy);
         return NULL;
     }
 
     tbox_font_face *face = malloc(sizeof(*face));
     if (face == NULL) {
         FT_Done_Face(ft_face);
-        free(font_data_copy);
         return NULL;
     }
 
     face->options           = (tbox_font_shaping_options){0};
     face->ft_face           = ft_face;
     face->stroke_glyph      = NULL;
-    face->font_data_copy    = font_data_copy;
+    face->font_data         = font_data;
     face->font_data_size    = size;
+    face->owns_font_data    = false;
     face->kerning           = false;
     face->kerning_requested = false;
     face->shaper            = NULL;
@@ -82,7 +94,6 @@ tbox_font_face *tbox_font_face_load(const void *font_data, size_t size, double s
     face->advance_page_count = 0;
     if (!tbox_font_shaper_attach(face)) {
         FT_Done_Face(ft_face);
-        free(font_data_copy);
         free(face);
         return NULL;
     }
@@ -116,7 +127,7 @@ void tbox_font_face_destroy(tbox_font_face *face) {
     }
 
     /* The shaper and FT_Done_Face must run first: they stop reading
-     * font_data_copy only once they return. */
+     * font_data only once they return. */
     tbox_font_run_cache_clear(face);
     free(face->runs);
     for (size_t i = 0; i < face->advance_page_count; i++)
@@ -125,7 +136,8 @@ void tbox_font_face_destroy(tbox_font_face *face) {
     tbox_font_shaper_detach(face);
     if (face->stroke_glyph != NULL) FT_Done_Glyph(face->stroke_glyph);
     FT_Done_Face(face->ft_face);
-    free(face->font_data_copy);
+    if (face->owns_font_data)
+        free((void *)face->font_data);
     free(face);
 }
 
@@ -292,9 +304,11 @@ static size_t tbox_font_run_uncached(tbox_font_face *face, tbox_string_view text
  * face and on (text, letter-spacing, direction), and HarfBuzz shaping was
  * most of the layout's cost. The table starts at MIN_SLOTS and doubles up
  * to MAX_SLOTS (MAX_SLOTS / 2 runs: a table of a few thousand rows has
- * that many different words, and each frame asks for all of them). Runs
- * longer than MAX_TEXT are not kept. */
-#define TBOX_FONT_RUN_CACHE_MIN_SLOTS 2048
+ * that many different words, and each frame asks for all of them). MIN is
+ * small because a UI loads a face per font size and most of them show a
+ * handful of words: 2048 empty slots were ~150 KB per face. Runs longer
+ * than MAX_TEXT are not kept. */
+#define TBOX_FONT_RUN_CACHE_MIN_SLOTS 32
 #define TBOX_FONT_RUN_CACHE_MAX_SLOTS 65536
 #define TBOX_FONT_RUN_CACHE_MAX_TEXT  256
 

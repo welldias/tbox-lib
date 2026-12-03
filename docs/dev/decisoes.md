@@ -691,6 +691,27 @@ todas as chamadas CSS num dispatcher único aumentaria essas dependências.
   "HarfBuzz como shaper opcional" abaixo)*
 - **Cache de faces carregado sob demanda** por (família, peso, itálico,
   tamanho, …), vida própria, não resetado por frame (v2, v12, v13, v18, v19).
+- **Uma cópia dos bytes por arquivo de fonte no cache** (2026-11-12). Antes
+  cada face copiava o arquivo inteiro e o cache guardava mais uma cópia por
+  (família, peso, itálico): o t-explorer tinha ~10 MB de cópias de quatro
+  arquivos. Agora as faces do cache leem a cópia do cache no lugar, e
+  bytes iguais (comparados com `memcmp` só ao resolver uma combinação nova)
+  dividem uma cópia. Alternativas descartadas: um `FT_Face` só com vários
+  `FT_Size` (exigiria `FT_Activate_Size` antes de cada uso e mexeria em
+  medição, raster e shaper); deduplicar pelo caminho do arquivo (o
+  resolver devolve bytes, não caminho, e `@font-face` pode vir de memória).
+- **Família padrão sob demanda e `out_release` no resolver** (2026-11-12).
+  `tbox_app` não pré-carrega mais serif regular/negrito (`regular`/`bold`
+  `NULL` em `tbox_font_face_cache_create`): um documento que declara a
+  própria `font-family` nunca os carregava de fato e pagava ~740 KB. A
+  criação ainda falha cedo se o Fontconfig não acha fonte nenhuma. O
+  `tbox_font_resolver_fn` ganhou `out_release`, que o cache chama depois
+  de copiar os bytes; o `tbox_app` o usa para `tbox_font_source_release`,
+  e a fonte do Fontconfig deixa de segurar o último arquivo lido (~740 KB).
+  Alternativas descartadas: o cache adotar o buffer `malloc` do resolver
+  (evitaria a cópia, mas misturaria `free` individual com a arena do
+  cache); um parâmetro novo em `tbox_font_face_cache_create` (mais
+  chamadas a mudar, e o aviso pertence a cada resolução, não ao cache).
 - **Resolução de família por callback (`tbox_font_resolver_fn`)**, para o
   cache não depender de fontconfig nem precisar de `#ifdef` parcial (v12).
 - **Itálico real**: família vazia + itálico também passa pelo resolver (v13).

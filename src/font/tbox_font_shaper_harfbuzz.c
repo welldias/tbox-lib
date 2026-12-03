@@ -43,7 +43,7 @@ bool tbox_font_shaper_attach(tbox_font_face *face) {
     tbox_font_harfbuzz *hb = calloc(1, sizeof(*hb));
     if (hb == NULL)
         return false;
-    hb->blob   = hb_blob_create((const char *)face->font_data_copy, (unsigned int)face->font_data_size, HB_MEMORY_MODE_READONLY, NULL, NULL);
+    hb->blob   = hb_blob_create((const char *)face->font_data, (unsigned int)face->font_data_size, HB_MEMORY_MODE_READONLY, NULL, NULL);
     hb->face   = hb_face_create(hb->blob, 0);
     hb->parent = hb_font_create(hb->face);
     /* Positions in 26.6 pixels, like FreeType's. */

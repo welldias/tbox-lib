@@ -26,6 +26,11 @@ bool tbox_font_source_resolve(tbox_font_source *source, tbox_font_query query, c
     return source->vtable->resolve(source->self, query, out_data, out_size);
 }
 
+void tbox_font_source_release(tbox_font_source *source) {
+    if (source != NULL && source->vtable->release != NULL)
+        source->vtable->release(source->self);
+}
+
 void tbox_font_source_destroy(tbox_font_source *source) {
     if (source == NULL) {
         return;

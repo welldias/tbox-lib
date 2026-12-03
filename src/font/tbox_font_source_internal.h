@@ -12,6 +12,7 @@
  * tbox_font_source.c) just dispatch through it. */
 typedef struct tbox_font_source_vtable {
     bool (*resolve)(void *self, tbox_font_query query, const void **out_data, size_t *out_size);
+    void (*release)(void *self); /* may be NULL: frees the last resolve's bytes */
     void (*destroy)(void *self); /* may be NULL if self needs no cleanup */
 } tbox_font_source_vtable;
 

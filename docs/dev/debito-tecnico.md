@@ -164,6 +164,20 @@ saem da lista (o histórico deles está em [historico.md](historico.md)).
   linha reciclada ainda copia o valor.
 - **Toca:** `src/html_parser/`, `tbox_context`.
 
+### Um `FT_Face` por tamanho
+
+- **O que é:** cada tamanho de fonte é um `tbox_font_face` com o próprio
+  `FT_Face` (e o próprio `hb_face`/`hb_font` do HarfBuzz), mesmo quando
+  vários tamanhos vêm do mesmo arquivo. Os bytes do arquivo já são
+  compartilhados (2026-11-12).
+- **Por que importa:** pouco: o FreeType carrega as tabelas sob demanda e
+  medimos ~14 KB por face no t-explorer. `FT_New_Size` sobre um `FT_Face`
+  só exigiria `FT_Activate_Size` antes de cada uso, em medição, raster e
+  shaper.
+- **Quando revisitar:** se um documento usar dezenas de tamanhos e isso
+  aparecer numa medição.
+- **Toca:** `src/font/tbox_font_face.c`, `src/font/tbox_font_shaper_harfbuzz.c`.
+
 ### Tabela virtual: limites
 
 - **O que é:** só rolagem vertical num contêiner `overflow-y: auto` (ou a

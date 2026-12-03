@@ -149,6 +149,13 @@ static bool tbox_font_source_fontconfig_resolve(void *self, tbox_font_query quer
     return resolved;
 }
 
+static void tbox_font_source_fontconfig_release(void *self) {
+    tbox_font_source_fontconfig *fc = self;
+    free(fc->data);
+    fc->data = NULL;
+    fc->size = 0;
+}
+
 static void tbox_font_source_fontconfig_destroy(void *self) {
     tbox_font_source_fontconfig *fc = self;
     free(fc->data);
@@ -157,6 +164,7 @@ static void tbox_font_source_fontconfig_destroy(void *self) {
 
 static const tbox_font_source_vtable tbox_font_source_fontconfig_vtable = {
     .resolve = tbox_font_source_fontconfig_resolve,
+    .release = tbox_font_source_fontconfig_release,
     .destroy = tbox_font_source_fontconfig_destroy,
 };
 

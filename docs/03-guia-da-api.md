@@ -497,8 +497,8 @@ seus).
 
 | Função | Uso |
 |---|---|
-| `tbox_font_face_cache_create(regular, n, bold, n, resolver, ud, destroy)` | Cache de faces. Os bytes são copiados. `resolver` (opcional, recebe `const tbox_font_query *`) busca outras famílias sob demanda; `destroy` libera `ud` no `_destroy` do cache. |
-| `tbox_font_source_fontconfig_create()` + `tbox_font_source_resolve()` | Descoberta pelo Fontconfig (Linux). |
+| `tbox_font_face_cache_create(regular, n, bold, n, resolver, ud, destroy)` | Cache de faces. Os bytes são copiados (uma cópia por arquivo distinto). `regular`/`bold` podem ser `NULL`: a família padrão também passa a vir do `resolver`. `resolver` (opcional, recebe `const tbox_font_query *`) busca outras famílias sob demanda e pode devolver em `*out_release` uma função que o cache chama com `ud` depois de copiar os bytes; `destroy` libera `ud` no `_destroy` do cache. |
+| `tbox_font_source_fontconfig_create()` + `tbox_font_source_resolve()` | Descoberta pelo Fontconfig (Linux). `tbox_font_source_release()` libera o arquivo da última resolução depois de copiado. |
 | `tbox_font_source_embedded_create(data, n)` | Fonte fixa, útil para testes determinísticos. |
 | `tbox_font_face_cache_register(cache, família, peso, itálico, data, n)` | Registra uma fonte própria (é o que `@font-face` usa). |
 | `tbox_image_cache_create(base_dir)` / `_destroy` | Cache de imagens; caminhos relativos resolvem contra `base_dir`. |

@@ -33,83 +33,47 @@
 #include "app/tbox_app_internal.h"
 #endif
 
-/* Resolves a "sans-serif" query at the given bold flag through a FRESH
- * tbox_font_source_fontconfig (created, resolved exactly once, and left for
- * the caller to destroy) -- see tbox_app_create_impl's doc comment below
- * for why every call site needs its own source rather than reusing one
- * across two resolves. Returns NULL on either the source's creation or the
- * resolve itself failing (nothing left allocated in that case); on success,
- * writes the resolved bytes to out_data/out_size (both pointers), matching
- * tbox_font_source_resolve's own out-param contract. */
-static tbox_font_source *tbox_app_resolve_font_source(bool bold, const void **out_data, size_t *out_size) {
-    tbox_font_source *source = tbox_font_source_fontconfig_create();
-    if (source == NULL) {
+/* The cache copies returned bytes before another resolve, then calls
+ * tbox_app_font_release: the source frees the file it read, so no font
+ * file stays alive outside the cache. The source itself remains alive
+ * until the cache is destroyed. */
+static void tbox_app_font_release(void *userdata) {
+    tbox_font_source_release(userdata);
+}
+
+static bool tbox_app_font_resolver(void *userdata, const tbox_font_query *query, const void **out_data, size_t *out_size, tbox_font_resolver_release_fn *out_release) {
+    tbox_font_source *source = userdata;
+    *out_release             = tbox_app_font_release;
+    return tbox_font_source_resolve(source, *query, out_data, out_size);
+}
+
+/* shared by tbox_app_create_impl and tbox_app_screenshot_from_files. Builds
+ * the font cache over one retained Fontconfig source, with no preloaded
+ * bytes: the default family (serif regular and bold, as in browsers) is
+ * resolved on demand like any other, so a document that names its own
+ * fonts never loads it. The default regular face is resolved once here
+ * only to fail early, as before, on a machine where Fontconfig finds no
+ * font at all; its bytes are released right away. The caller owns the
+ * retained source and destroys it after the cache. */
+static tbox_font_face_cache *tbox_app_build_font_cache(tbox_font_source **out_resolver_source) {
+    tbox_font_source *resolver_source = tbox_font_source_fontconfig_create();
+    if (resolver_source == NULL) {
         return NULL;
     }
 
     tbox_font_query query = {
-        // .family = tbox_string_view_make("sans-serif", strlen("sans-serif")),
         .family = tbox_string_view_make("serif", strlen("serif")),
-        .bold   = bold,
-        .italic = false,
     };
-
-    if (!tbox_font_source_resolve(source, query, out_data, out_size)) {
-        tbox_font_source_destroy(source);
+    const void *data = NULL;
+    size_t size      = 0;
+    bool available   = tbox_font_source_resolve(resolver_source, query, &data, &size);
+    tbox_font_source_release(resolver_source);
+    if (!available) {
+        tbox_font_source_destroy(resolver_source);
         return NULL;
     }
 
-    return source;
-}
-
-/* The cache copies returned bytes before another resolve. The shared source
- * remains alive until the cache is destroyed, so the callback's output is
- * valid during that copy and each resolved font is eventually released. */
-static bool tbox_app_font_resolver(void *userdata, const tbox_font_query *query, const void **out_data, size_t *out_size) {
-    tbox_font_source *source = userdata;
-    return tbox_font_source_resolve(source, *query, out_data, out_size);
-}
-
-/* shared by tbox_app_create_impl and tbox_app_screenshot_from_files
- * -- both used to duplicate this exact "resolve regular, resolve bold,
- * tbox_font_face_cache_create" sequence independently (see
- * docs/dev/historico.md's "Limpeza recomendada, junto"); now there is one copy.
- * Resolves a real bold face alongside the regular one exactly like before
- * (see the retained comment on tbox_app_resolve_font_source above for why
- * TWO tbox_font_source_fontconfig instances are used, one per bold/non-bold
- * query), builds the font cache with tbox_app_font_resolver wired in as its
- * on-demand resolver using a third, retained Fontconfig source. The first
- * two sources can be destroyed after the cache copies their bytes. The
- * caller owns the retained source and destroys it after the cache. */
-static tbox_font_face_cache *tbox_app_build_font_cache(tbox_font_source **out_resolver_source) {
-    const void *regular_data         = NULL;
-    size_t regular_size              = 0;
-    tbox_font_source *regular_source = tbox_app_resolve_font_source(false, &regular_data, &regular_size);
-    if (regular_source == NULL) {
-        return NULL;
-    }
-
-    const void *bold_data         = NULL;
-    size_t bold_size              = 0;
-    tbox_font_source *bold_source = tbox_app_resolve_font_source(true, &bold_data, &bold_size);
-    if (bold_source == NULL) {
-        tbox_font_source_destroy(regular_source);
-        return NULL;
-    }
-
-    tbox_font_source *resolver_source = tbox_font_source_fontconfig_create();
-    if (resolver_source == NULL) {
-        tbox_font_source_destroy(bold_source);
-        tbox_font_source_destroy(regular_source);
-        return NULL;
-    }
-
-    tbox_font_face_cache *fonts = tbox_font_face_cache_create(regular_data, regular_size, bold_data, bold_size, tbox_app_font_resolver, resolver_source, NULL);
-    /* Both sources' bytes are already copied into `fonts` above (or the
-     * call failed and there is nothing left to copy from) -- neither source
-     * is needed past this point, success or failure alike. */
-    tbox_font_source_destroy(bold_source);
-    tbox_font_source_destroy(regular_source);
+    tbox_font_face_cache *fonts = tbox_font_face_cache_create(NULL, 0, NULL, 0, tbox_app_font_resolver, resolver_source, NULL);
     if (fonts == NULL) {
         tbox_font_source_destroy(resolver_source);
         return NULL;

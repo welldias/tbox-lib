@@ -63,6 +63,14 @@ typedef struct tbox_font_source tbox_font_source;
  * own. */
 bool tbox_font_source_resolve(tbox_font_source *source, tbox_font_query query, const void **out_data, size_t *out_size);
 
+/* Lets `source` free the bytes of its last successful resolve (a backend
+ * that reads files keeps the last one); the pointer that resolve returned
+ * becomes invalid. Call it once those bytes are copied, so a long-lived
+ * source does not keep a whole font file alive. The source stays usable:
+ * a later resolve works as usual. A no-op for a backend that holds nothing
+ * per resolve (embedded) and for source == NULL. */
+void tbox_font_source_release(tbox_font_source *source);
+
 /* Frees `source` and anything it owns (e.g. file bytes it read into
  * memory). A no-op if source == NULL. */
 void tbox_font_source_destroy(tbox_font_source *source);
@@ -253,9 +261,10 @@ typedef enum tbox_font_vertical_orientation {
     TBOX_FONT_VERTICAL_COMBINE,  /* text-combine-upright: the text squeezed into one upright 1em */
 } tbox_font_vertical_orientation;
 
-/* Opaque: owns two copies of font bytes (regular and bold -- see "why two
- * font sources" below, in tbox_font_face_cache_create's doc comment) plus a
- * vector of already-loaded tbox_font_face instances, keyed by (family, bold,
+/* Opaque: owns one copy of each distinct font file it loaded faces from
+ * (the regular and bold defaults, when given -- see "why two font sources"
+ * below, in tbox_font_face_cache_create's doc comment -- and each family
+ * resolved since) plus a vector of already-loaded tbox_font_face instances, keyed by (family, bold,
  * size_px), populated on demand. Why a cache and not just a second face:
  * tbox_font_face_load already bakes the pixel size into the load
  * (FT_Set_Pixel_Sizes) -- a loaded face can't be rescaled. Once font-size
@@ -288,14 +297,22 @@ typedef struct tbox_font_face_cache tbox_font_face_cache;
  * this callback documents (e.g. tbox_font_source_resolve's own aliasing
  * rules) -- tbox_font_face_cache_get copies the bytes into its own arena
  * immediately, so the caller of this typedef's implementation need not keep
- * them valid past the call. */
-typedef bool (*tbox_font_resolver_fn)(void *userdata, const tbox_font_query *query, const void **out_data, size_t *out_size);
+ * them valid past the call.
+ * `*out_release` is NULL on entry. A resolver whose bytes only need to live
+ * until the cache has copied them (a source holding the file it read, for
+ * instance) may set it: after a successful resolve the cache copies the
+ * bytes (or finds an equal copy it already has) and then calls
+ * `(*out_release)(userdata)` exactly once -- e.g. to call
+ * tbox_font_source_release. Not called when the resolver returns false. */
+typedef void (*tbox_font_resolver_release_fn)(void *userdata);
+typedef bool (*tbox_font_resolver_fn)(void *userdata, const tbox_font_query *query, const void **out_data, size_t *out_size, tbox_font_resolver_release_fn *out_release);
 
 /* Copies regular_data/bold_data into memory the cache owns -- the caller's
- * buffers need not outlive this call (same defensive copy
- * tbox_font_face_load already does, just done once per variant here, since
- * every size_px requested later needs the original bytes again for a fresh
- * tbox_font_face_load). Why two already-resolved byte blobs, rather than
+ * buffers need not outlive this call. The cache keeps ONE copy per distinct
+ * font file: equal bytes (regular == bold, a resolved family or a
+ * registered @font-face that is the same file) share it, and every face the
+ * cache loads, at any size_px, reads that copy in place instead of making
+ * its own (unlike a bare tbox_font_face_load, which copies). Why two already-resolved byte blobs, rather than
  * this function resolving a tbox_font_query itself: tbox_font_source_resolve's
  * contract documents that its returned pointer stays valid only until the
  * NEXT resolve() call on that SAME source -- resolving {bold:false} and then
@@ -305,6 +322,12 @@ typedef bool (*tbox_font_resolver_fn)(void *userdata, const tbox_font_query *que
  * tbox_font_source_fontconfig instances, one per query, resolve each exactly
  * once, and pass both (data, size) pairs here -- this cache only receives
  * bytes already in hand, it never touches tbox_font_source itself.
+ * regular_data and bold_data may also be NULL (with size 0): the default
+ * family is then resolved on demand through `resolver` like any other
+ * (with an empty family, which a Fontconfig resolver maps to "serif"), so
+ * a document that names its own fonts never loads the default at all. This
+ * is what tbox_app does. With no resolver, or one that fails, the default
+ * family then has no face (tbox_font_face_cache_get returns NULL).
  * `resolver`/`resolver_userdata` are stored on the cache and used by
  * tbox_font_face_cache_get to resolve any family OTHER than the default
  * (empty) one, the first time that (family, bold) combination is requested
@@ -322,11 +345,11 @@ tbox_font_face_cache *tbox_font_face_cache_create(const void *regular_data, size
 void tbox_font_face_cache_destroy(tbox_font_face_cache *cache);
 
 /* Registers a document font from bytes (for @font-face). The cache copies
- * them and prefers the latest matching family/weight/style over its resolver. */
+ * them (or reuses its copy of identical bytes) and prefers the latest matching family/weight/style over its resolver. */
 bool tbox_font_face_cache_register(tbox_font_face_cache *cache, tbox_string_view family, int weight, bool italic, const void *data, size_t size);
 
-/* Looks up (family, bold, italic, size_px) in the cache; on a miss, calls
- * tbox_font_face_load internally and stores the result before returning it
+/* Looks up (family, bold, italic, size_px) in the cache; on a miss, loads
+ * a face over the cache's copy of the font bytes and stores the result before returning it
  * -- same arena/malloc-backed vector-plus-linear-scan idiom already used by
  * tbox_style_table and v1's click-handler table, just with lazy loading
  * instead of everything pre-populated up front.

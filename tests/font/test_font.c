@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "base/tbox_arena.h"
+#include "font/tbox_font_face_internal.h"
 #include "font/tbox_font_measure.h"
 #include "test_support.h"
 #include "style/tbox_style_internal.h"
@@ -26,6 +27,8 @@ typedef struct tbox_test_font_resolver_state {
     const void *font_data;
     size_t font_size;
     int calls;
+    int releases;        /* out_release calls: one per successful resolve */
+    int unclean_release; /* resolves where *out_release did not start NULL */
 } tbox_test_font_resolver_state;
 
 /* Always resolves to the same vendored bytes already used by the rest of
@@ -36,9 +39,15 @@ static void tbox_test_font_release(void *userdata) {
     (*(int *)userdata)++;
 }
 
-static bool tbox_test_font_resolver(void *userdata, const tbox_font_query *query, const void **out_data, size_t *out_size) {
+static void tbox_test_font_resolver_release(void *userdata) {
+    ((tbox_test_font_resolver_state *)userdata)->releases++;
+}
+
+static bool tbox_test_font_resolver(void *userdata, const tbox_font_query *query, const void **out_data, size_t *out_size, tbox_font_resolver_release_fn *out_release) {
     (void)query;
     tbox_test_font_resolver_state *state = userdata;
+    state->unclean_release += *out_release != NULL; /* the cache passes NULL in */
+    *out_release = tbox_test_font_resolver_release;
     state->calls++;
     *out_data = state->font_data;
     *out_size = state->font_size;
@@ -414,7 +423,62 @@ int tbox_test_font_run(void) {
         TBOX_TEST_ASSERT(default_16_italic_again == default_16_italic);
         TBOX_TEST_ASSERT(resolver_state.calls == 3);
 
+        /* 18d: one copy of the font file per cache. Every face above --
+         * defaults, a resolved family, italic, any size -- reads the same
+         * bytes in place (the cache's copy, not the caller's buffer), and
+         * an @font-face registered from a separate buffer with the same
+         * contents reuses that copy too. */
+        const void *shared = family_16->font_data;
+        TBOX_TEST_ASSERT(shared != (const void *)font_data);
+        TBOX_TEST_ASSERT(!family_16->owns_font_data);
+        TBOX_TEST_ASSERT(family_32->font_data == shared);
+        TBOX_TEST_ASSERT(family_16_italic->font_data == shared);
+        TBOX_TEST_ASSERT(default_16->font_data == shared);
+        TBOX_TEST_ASSERT(default_16_italic->font_data == shared);
+        char *duplicate = malloc(font_size);
+        TBOX_TEST_ASSERT(duplicate != NULL);
+        if (duplicate != NULL) {
+            memcpy(duplicate, font_data, font_size);
+            TBOX_TEST_ASSERT(tbox_font_face_cache_register(resolving_cache, tbox_test_font_view_from_cstr("Documento"), 400, false, duplicate, font_size));
+            free(duplicate);
+        }
+        const tbox_font_face *registered = tbox_font_face_cache_get(resolving_cache, tbox_test_font_view_from_cstr("Documento"), false, false, 20.0);
+        TBOX_TEST_ASSERT(registered != NULL && registered->font_data == shared);
+        TBOX_TEST_ASSERT(tbox_font_face_has_glyph(registered, 'A'));
+
+        /* 18e: the cache told the resolver once per resolve that the bytes
+         * were copied (so a source can free the file it read). */
+        TBOX_TEST_ASSERT(resolver_state.releases == resolver_state.calls);
+        TBOX_TEST_ASSERT(resolver_state.unclean_release == 0);
+
         tbox_font_face_cache_destroy(resolving_cache);
+    }
+
+    /* 18f: no preloaded bytes (what tbox_app does): the default family is
+     * resolved on demand like any other, only when asked for, and the
+     * file is still kept once. Without a resolver it has no face. */
+    {
+        tbox_test_font_resolver_state lazy_state = { .font_data = font_data, .font_size = font_size };
+        tbox_font_face_cache *lazy               = tbox_font_face_cache_create(NULL, 0, NULL, 0, tbox_test_font_resolver, &lazy_state, NULL);
+        TBOX_TEST_ASSERT(lazy != NULL && lazy_state.calls == 0);
+        if (lazy != NULL) {
+            const tbox_font_face *named = tbox_font_face_cache_get(lazy, tbox_test_font_view_from_cstr("Alguma Familia"), false, false, 16.0);
+            TBOX_TEST_ASSERT(named != NULL && lazy_state.calls == 1);
+            const tbox_font_face *regular = tbox_font_face_cache_get(lazy, tbox_string_view_make(NULL, 0), false, false, 16.0);
+            const tbox_font_face *bold    = tbox_font_face_cache_get(lazy, tbox_string_view_make(NULL, 0), true, false, 16.0);
+            TBOX_TEST_ASSERT(regular != NULL && bold != NULL && lazy_state.calls == 3);
+            TBOX_TEST_ASSERT(tbox_font_face_cache_get(lazy, tbox_string_view_make(NULL, 0), false, false, 24.0) != NULL && lazy_state.calls == 3);
+            TBOX_TEST_ASSERT(named != NULL && regular != NULL && bold != NULL && regular->font_data == named->font_data && bold->font_data == named->font_data);
+            TBOX_TEST_ASSERT(lazy_state.releases == 3);
+            tbox_font_face_cache_destroy(lazy);
+        }
+        tbox_font_face_cache *empty = tbox_font_face_cache_create(NULL, 0, NULL, 0, NULL, NULL, NULL);
+        TBOX_TEST_ASSERT(empty != NULL);
+        if (empty != NULL) {
+            TBOX_TEST_ASSERT(tbox_font_face_cache_get(empty, tbox_string_view_make(NULL, 0), false, false, 16.0) == NULL);
+            TBOX_TEST_ASSERT(tbox_font_face_cache_get(empty, tbox_test_font_view_from_cstr("A, serif"), true, false, 16.0) == NULL);
+            tbox_font_face_cache_destroy(empty);
+        }
     }
 
     /* the resolver's userdata is released once, by the cache's destroy. */

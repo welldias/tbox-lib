@@ -31,13 +31,23 @@ flowchart LR
 2. **Faces e métricas** — `tbox_font_face` é um `FT_Face` do FreeType num
    tamanho em pixels. O cache carrega sob demanda uma face por combinação de
    família, peso, largura (`font-stretch`), itálico, kerning e tamanho, e a
-   mantém pela vida do cache (não é refeita a cada frame).
+   mantém pela vida do cache (não é refeita a cada frame). Os bytes do
+   arquivo ficam **uma vez por cache**: regular, negrito, famílias
+   resolvidas e `@font-face` com o mesmo conteúdo dividem uma cópia na arena
+   do cache, e as faces de todos os tamanhos a leem no lugar
+   (`tbox_font_face_load_borrowed`). Só `tbox_font_face_load`, chamado
+   direto, copia os bytes para a própria face.
 3. **Rasterização** — o Output pede o bitmap de cobertura de cada glifo que
    o layout já posicionou (ver [Shaping](#shaping-do-texto-aos-glifos)) e
    o compõe no buffer com a cor do texto.
 
-Com `tbox_app` você não precisa fazer nada: ele resolve serif regular e
-negrito (a família padrão, como nos navegadores) pelo Fontconfig na criação e as outras famílias sob demanda. Com
+Com `tbox_app` você não precisa fazer nada: tudo é resolvido pelo
+Fontconfig sob demanda, inclusive a família padrão (serif regular e
+negrito, como nos navegadores), que só é carregada se o texto cair nela.
+Na criação ele só confere que o Fontconfig acha alguma fonte. Depois de
+cada resolução o cache copia os bytes e a fonte do Fontconfig libera o
+arquivo que leu (`out_release` → `tbox_font_source_release`), então
+nenhum arquivo fica em memória fora do cache. Com
 `tbox_context` direto, você cria o `tbox_font_face_cache` (ver
 [exemplo 9](04-exemplos.md#9-pipeline-sem-tbox_app)).
 
@@ -115,7 +125,9 @@ runs já moldados (`tbox_font_face.runs`, em `src/font/tbox_font_face.c`):
 - **Valor:** a largura, o número de glifos e os glifos. Quem só mede
   (`tbox_font_measure_text_spaced`) guarda só a largura; os glifos entram
   quando alguém os pede.
-- **Limites:** a tabela começa com 2048 posições por face e dobra ao
+- **Limites:** a tabela começa com 32 posições por face (uma UI tem uma
+  face por tamanho de fonte, e a maioria mostra poucas palavras; 2048
+  posições vazias custavam ~150 KB por face) e dobra ao
   passar da metade, até 65536 (32768 runs). No tamanho máximo, uma
   varredura descarta os runs que não foram pedidos de novo desde a
   varredura anterior (um run só é marcado quando é reaproveitado, não ao
