@@ -1,4 +1,5 @@
 #include "tbox_layout_internal.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -35,7 +36,18 @@ tbox_layout_box *tbox_layout_build_element(tbox_arena *arena, const tbox_html_no
 }
 
 tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_containing_block container, double cursor_y, tbox_layout_positioned_context positioned_context, const double *row_column_widths, size_t row_column_count, const tbox_layout_forced_size *forced) {
+    return tbox_layout_build_element_margins(arena, node, styles, fonts, images, container, cursor_y, positioned_context, row_column_widths, row_column_count, forced, NULL);
+}
+
+tbox_layout_box *tbox_layout_build_element_margins(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_containing_block container, double cursor_y, tbox_layout_positioned_context positioned_context, const double *row_column_widths, size_t row_column_count, const tbox_layout_forced_size *forced, tbox_layout_margin_result *out) {
     const tbox_style *style                  = tbox_layout_style_or_default(styles, node);
+    bool height_border_box = style->box_sizing == TBOX_STYLE_BOX_SIZING_BORDER_BOX ||
+        (tbox_layout_table_cell(node, style) && tbox_html_document_compat_mode(node->owner_document) == TBOX_HTML_QUIRKS);
+    tbox_layout_margin_result margins = {
+        .before = tbox_layout_margin_make(tbox_layout_resolve_edge(style->margin[0], container.width)),
+        .after = tbox_layout_margin_make(tbox_layout_resolve_edge(style->margin[2], container.width))
+    };
+    if (out != NULL) *out = margins;
     if (tbox_layout_frame_change(style)) /* a vertical writing mode starts here */
         return tbox_layout_build_orthogonal(arena, node, styles, fonts, images, container, cursor_y, positioned_context, forced);
     tbox_layout_classification kind          = tbox_layout_classify(node, style, styles, row_column_widths, row_column_count);
@@ -43,7 +55,9 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
     bool is_text_tag                         = kind.text && !is_svg;
     bool is_image_input                      = kind.image;
     bool is_table                            = kind.table;
+    bool empty_table_quirk = is_table && tbox_layout_quirks_empty_table(node, style, styles);
     bool is_table_row                        = kind.table_row;
+    tbox_layout_table_geometry table_geometry = {0};
     bool is_flex                             = kind.flex;
     tbox_layout_replaced_image image_content = { 0 };
     if (is_image_input)
@@ -56,6 +70,7 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
      * and STICKY (== RELATIVE, see docs/dev/historico.md's scope) still flow
      * normally and only shift visually, unchanged since v4. */
     bool is_out_of_flow = (style->position == TBOX_STYLE_POSITION_ABSOLUTE || style->position == TBOX_STYLE_POSITION_FIXED);
+    tbox_layout_containing_block height_container = tbox_layout_quirks_height_basis(node, style, container, positioned_context);
     /* Zero-initialized: text_runs/text_run_count/parent/first_child/
      * last_child/next_sibling all start at their empty/NULL default and are
      * only overwritten where this function (or tbox_layout_build_children,
@@ -63,6 +78,7 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
     tbox_layout_box *box = (tbox_layout_box *)tbox_arena_alloc_zero(arena, sizeof(tbox_layout_box));
     box->node            = node;
     box->style           = style;
+    box->table_suppress_border = empty_table_quirk;
 
     /* A box that establishes a block formatting context (and the root)
      * gives its descendants a fresh set of floats, which it contains. */
@@ -84,12 +100,22 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
      * `border-style: solid` actually applies; a declared border-width/color
      * without `solid` (or with the initial `none`) occupies zero space,
      * same as not declaring `border` at all. */
-    double border_top       = tbox_style_border_side_width(style, 0);
-    double border_right     = tbox_style_border_side_width(style, 1);
-    double border_bottom    = tbox_style_border_side_width(style, 2);
-    double border_left      = tbox_style_border_side_width(style, 3);
+    double border_top       = empty_table_quirk ? 0.0 : tbox_style_border_side_width(style, 0);
+    double border_right     = empty_table_quirk ? 0.0 : tbox_style_border_side_width(style, 1);
+    double border_bottom    = empty_table_quirk ? 0.0 : tbox_style_border_side_width(style, 2);
+    double border_left      = empty_table_quirk ? 0.0 : tbox_style_border_side_width(style, 3);
     double horizontal_edges = padding_left + padding_right + border_left + border_right;
     double vertical_edges   = padding_top + padding_bottom + border_top + border_bottom;
+    tbox_layout_positioned_context children_quirks_context = positioned_context;
+    if (tbox_html_document_compat_mode(node->owner_document) == TBOX_HTML_QUIRKS) {
+        bool definite = style->height.kind == TBOX_STYLE_LENGTH_PX ||
+            (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && height_container.height_definite);
+        double height = definite ? tbox_style_length_resolve(style->height, height_container.height) : 0.0;
+        if (height_border_box) height = fmax(0.0, height - vertical_edges);
+        height = tbox_layout_constrain_height_box(style, height, container.height, container.height_definite, vertical_edges, height_border_box);
+        tbox_layout_quirks_height_context(node, style, height, definite, &children_quirks_context);
+    }
+
 
     /* Width: the same rule for every node, text-tag or not -- see
      * docs/dev/historico.md's clarification that measured text never resizes the
@@ -134,7 +160,7 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
         if (is_svg)
             content_width = tbox_layout_svg_auto_width(node, style, vertical_edges);
         if (is_image_input)
-            content_width = tbox_layout_image_auto_width(&image_content, style, container, vertical_edges);
+            content_width = tbox_layout_image_auto_width(&image_content, style, height_container, vertical_edges);
         if (tbox_layout_is_textarea(node))
             content_width = tbox_layout_textarea_auto_width(node, style, fonts, content_width);
         /* min-/max-/fit-content: the intrinsic widths instead of filling
@@ -153,14 +179,14 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
         }
         break;
     }
-    if (row_column_widths != NULL && row_column_count == 0 && tbox_layout_table_cell_node(node))
+    if (row_column_widths != NULL && row_column_count == 0 && tbox_layout_table_cell(node, style))
         content_width = container.width - margin_left - margin_right - padding_left - padding_right - border_left - border_right;
     if (content_width < 0.0)
         content_width = 0.0;
     /* Grid cells take their final width from the column algorithm, where
      * min-width is included as a column constraint. Clamping a cell alone
      * would leave gaps or overlap its neighbors. */
-    if (!is_table_row && !tbox_layout_table_cell_node(node))
+    if (!is_table_row && !tbox_layout_table_cell(node, style))
         content_width = tbox_layout_constrain_width(style, content_width, container.width, horizontal_edges);
     if (forced != NULL && forced->has_width)
         content_width = forced->width > horizontal_edges ? forced->width - horizontal_edges : 0.0;
@@ -173,16 +199,16 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
     double ratio_content_height = 0.0;
     if (style->aspect_ratio > 0.0 && !is_image_input && !is_table && !is_table_row && !(forced != NULL && forced->has_height)) {
         bool border_box     = style->box_sizing == TBOX_STYLE_BOX_SIZING_BORDER_BOX;
-        bool height_defined = style->height.kind == TBOX_STYLE_LENGTH_PX || (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && container.height_definite);
+        bool height_defined = style->height.kind == TBOX_STYLE_LENGTH_PX || (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && height_container.height_definite);
         if (!height_defined) {
             double outer         = (border_box ? content_width + horizontal_edges : content_width) / style->aspect_ratio;
             ratio_content_height = border_box ? outer - vertical_edges : outer;
             if (ratio_content_height < 0.0)
                 ratio_content_height = 0.0;
-            ratio_content_height = tbox_layout_constrain_height(style, ratio_content_height, container.height, container.height_definite, vertical_edges);
+            ratio_content_height = tbox_layout_constrain_height_box(style, ratio_content_height, container.height, container.height_definite, vertical_edges, height_border_box);
             ratio_height         = true;
-        } else if (style->width.kind == TBOX_STYLE_LENGTH_AUTO && !(forced != NULL && forced->has_width) && !tbox_layout_table_cell_node(node)) {
-            double outer  = tbox_style_length_resolve(style->height, container.height) * style->aspect_ratio;
+        } else if (style->width.kind == TBOX_STYLE_LENGTH_AUTO && !(forced != NULL && forced->has_width) && !tbox_layout_table_cell(node, style)) {
+            double outer  = tbox_style_length_resolve(style->height, height_container.height) * style->aspect_ratio;
             content_width = border_box ? outer - horizontal_edges : outer;
             if (content_width < 0.0)
                 content_width = 0.0;
@@ -191,17 +217,34 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
     }
     /* A stable scrollbar consumes a strip inside the existing padding box. */
     if (style->scrollbar_gutter_stable && style->scrollbar_width != TBOX_STYLE_SCROLLBAR_WIDTH_NONE &&
-        style->overflow_y != TBOX_STYLE_OVERFLOW_Y_VISIBLE) {
+        style->overflow_y != TBOX_STYLE_OVERFLOW_Y_VISIBLE && style->overflow_y != TBOX_STYLE_OVERFLOW_Y_CLIP) {
         double gutter = tbox_style_scrollbar_size(style, content_width);
         if (gutter > content_width) gutter = content_width;
         content_width -= gutter;
         padding_right += gutter;
         box->scrollbar_gutter = gutter;
     }
-    bool ratio_grows = ratio_height && style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE;
+    bool ratio_grows = ratio_height && (style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE || style->overflow_y == TBOX_STYLE_OVERFLOW_Y_CLIP);
+
+    bool height_auto = style->height.kind == TBOX_STYLE_LENGTH_AUTO ||
+        (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && !height_container.height_definite);
+    bool normal_block = !new_bfc && !is_image_input && !is_svg && !is_table && !is_table_row &&
+        !tbox_layout_table_cell(node, style) && !tbox_layout_is_multicol(style) &&
+        style->display == TBOX_STYLE_DISPLAY_BLOCK &&
+        !tbox_layout_tag(node, "fieldset") && !tbox_layout_tag(node, "legend");
+    margins.allow_before = normal_block && border_top == 0 && padding_top == 0;
+    margins.allow_after = normal_block && border_bottom == 0 && padding_bottom == 0 && height_auto && !ratio_height && !(forced != NULL && forced->has_height);
+    double minimum_height = tbox_layout_constrain_height_box(style, 0, container.height, container.height_definite, vertical_edges, height_border_box);
+    margins.minimum = minimum_height > 0;
+    margins.through = margins.allow_before && normal_block && border_bottom == 0 && padding_bottom == 0 &&
+        minimum_height == 0 && (height_auto || (style->height.kind == TBOX_STYLE_LENGTH_PX && style->height.value == 0)) &&
+        !ratio_height && !(forced != NULL && forced->has_height);
 
     double content_x;
     double content_y;
+    double relative_x = 0;
+    const tbox_style *flow_parent = node->parent != NULL && node->parent->type == TBOX_HTML_NODE_ELEMENT ?
+        tbox_layout_style_or_default(styles, node->parent) : NULL;
 
     if (is_out_of_flow) {
         /* absolute/fixed geometry -- resolve the MARGIN BOX
@@ -215,47 +258,41 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
          * resolved against container.width regardless of position, so
          * margin_box.width is known outright before positioning. */
         double border_box_width = content_width + horizontal_edges;
-        double margin_box_width = border_box_width + margin_left + margin_right;
-        double margin_box_x     = tbox_layout_resolve_absolute_edge(style->offset[3], style->offset[1], container.x, container.width, margin_box_width);
-        double border_box_x     = margin_box_x + margin_left;
+        double border_box_x = tbox_layout_absolute_axis(style, true, tbox_layout_containing_direction(node, style, styles), container.x, container.width, border_box_width, &margin_left, &margin_right);
         content_x               = border_box_x + border_left + padding_left;
 
-        /* Vertical: `top` non-AUTO resolves outright, no circularity (children
-         * are laid out normally afterwards, and an AUTO content_height still
-         * just sums them as usual). `top` AUTO but `bottom` non-AUTO needs
-         * margin_box.height up front, which is only knowable ahead of the
-         * children/text pass when style->height is itself definite (PX, or a
-         * PERCENT against an already-definite container) AND this isn't a
-         * text tag (its text layout is completed below, so the height is
-         * not used for early absolute-position calculations).
-         * Otherwise -- both AUTO, or the genuinely circular
-         * top:auto+bottom:defined+height:auto case -- falls back to the
-         * containing block's own origin, the simplification documented in
-         * docs/dev/historico.md's "Escopo deliberadamente contido" and "Layout
-         * Tree -- geometria de absolute/fixed". */
+        /* Provisional vertical origin for laying out content. The axis
+         * equation is reapplied with the final border height below. */
         bool top_auto           = style->offset[0].kind == TBOX_STYLE_LENGTH_AUTO;
         bool bottom_auto        = style->offset[2].kind == TBOX_STYLE_LENGTH_AUTO;
-        bool height_known_early = !is_text_tag && (style->height.kind == TBOX_STYLE_LENGTH_PX || (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && container.height_definite));
+        bool height_known_early = !is_text_tag && (style->height.kind == TBOX_STYLE_LENGTH_PX || (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && height_container.height_definite));
 
         double margin_box_y;
         if (!top_auto || bottom_auto || height_known_early) {
             double margin_box_height = 0.0; /* only read by tbox_layout_resolve_absolute_edge's opposite-side branch, taken below */
             if (top_auto && !bottom_auto && height_known_early) {
-                double early_content_height = (style->height.kind == TBOX_STYLE_LENGTH_PX) ? style->height.value : tbox_style_length_resolve(style->height, container.height);
-                if (style->box_sizing == TBOX_STYLE_BOX_SIZING_BORDER_BOX)
+                double early_content_height = (style->height.kind == TBOX_STYLE_LENGTH_PX) ? style->height.value : tbox_style_length_resolve(style->height, height_container.height);
+                if (height_border_box)
                     early_content_height = early_content_height > vertical_edges ? early_content_height - vertical_edges : 0.0;
-                early_content_height           = tbox_layout_constrain_height(style, early_content_height, container.height, container.height_definite, vertical_edges);
+                early_content_height           = tbox_layout_constrain_height_box(style, early_content_height, container.height, container.height_definite, vertical_edges, height_border_box);
                 double early_border_box_height = early_content_height + vertical_edges;
                 margin_box_height              = early_border_box_height + margin_top + margin_bottom;
             }
             margin_box_y = tbox_layout_resolve_absolute_edge(style->offset[0], style->offset[2], container.y, container.height, margin_box_height);
         } else {
-            margin_box_y = container.y; /* circular top:auto+bottom:defined+height:auto case -- see comment above */
+            margin_box_y = container.y; /* provisional until content height is known */
         }
 
         double border_box_y = margin_box_y + margin_top;
         content_y           = border_box_y + border_top + padding_top;
     } else {
+        bool item = flow_parent != NULL && (flow_parent->display == TBOX_STYLE_DISPLAY_FLEX || flow_parent->display == TBOX_STYLE_DISPLAY_INLINE_FLEX ||
+            flow_parent->display == TBOX_STYLE_DISPLAY_GRID || flow_parent->display == TBOX_STYLE_DISPLAY_INLINE_GRID);
+        bool block = style->display == TBOX_STYLE_DISPLAY_BLOCK || style->display == TBOX_STYLE_DISPLAY_FLEX || style->display == TBOX_STYLE_DISPLAY_GRID || style->display == TBOX_STYLE_DISPLAY_TABLE;
+        if (block && !item && !is_table && !is_table_row && !tbox_layout_table_cell(node, style) && style->float_side == TBOX_STYLE_FLOAT_NONE) {
+            tbox_layout_block_margins(style, flow_parent != NULL && flow_parent->direction_rtl, container.width,
+                content_width + padding_left + padding_right + border_left + border_right, &margin_left, &margin_right);
+        }
         content_x = container.x + margin_left + padding_left + border_left;
         content_y = cursor_y + margin_top + padding_top + border_top;
     }
@@ -281,8 +318,13 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
      * (tbox_context_apply_sticky), not shifted here. */
     if (style->position == TBOX_STYLE_POSITION_RELATIVE) {
         double dx = tbox_layout_resolve_offset(style->offset[3], style->offset[1], container.width, true);
+        bool rtl = node->parent != NULL && node->parent->type == TBOX_HTML_NODE_ELEMENT &&
+            tbox_layout_style_or_default(styles, node->parent)->direction_rtl;
+        if (rtl && style->offset[3].kind != TBOX_STYLE_LENGTH_AUTO && style->offset[1].kind != TBOX_STYLE_LENGTH_AUTO)
+            dx = -tbox_layout_resolve_offset(style->offset[1], style->offset[3], container.width, true);
         double dy = tbox_layout_resolve_offset(style->offset[0], style->offset[2], container.height, container.height_definite);
         content_x += dx;
+        relative_x = dx;
         content_y += dy;
     }
 
@@ -298,15 +340,15 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
         if (forced != NULL && forced->has_height)
             content_height = forced->height > vertical_edges ? forced->height - vertical_edges : 0;
     } else if (is_image_input) {
-        content_height = tbox_layout_image_height(&image_content, style, container, content_width, vertical_edges);
+        content_height = tbox_layout_image_height(&image_content, style, height_container, content_width, vertical_edges);
     } else if (is_flex || kind.grid) {
         bool height_definite = false;
         if (forced != NULL && forced->has_height) {
             content_height  = forced->height > vertical_edges ? forced->height - vertical_edges : 0.0;
             height_definite = true;
-        } else if (style->height.kind == TBOX_STYLE_LENGTH_PX || (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && container.height_definite)) {
-            content_height = style->height.kind == TBOX_STYLE_LENGTH_PX ? style->height.value : tbox_style_length_resolve(style->height, container.height);
-            if (style->box_sizing == TBOX_STYLE_BOX_SIZING_BORDER_BOX)
+        } else if (style->height.kind == TBOX_STYLE_LENGTH_PX || (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && height_container.height_definite)) {
+            content_height = style->height.kind == TBOX_STYLE_LENGTH_PX ? style->height.value : tbox_style_length_resolve(style->height, height_container.height);
+            if (height_border_box)
                 content_height = content_height > vertical_edges ? content_height - vertical_edges : 0.0;
             height_definite = true;
         } else if (stretch_height) {
@@ -320,16 +362,18 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
         }
         /* A definite max-height caps a column container's main size. */
         if (height_definite)
-            content_height = tbox_layout_constrain_height(style, content_height, container.height, container.height_definite, vertical_edges);
-        tbox_layout_positioned_context context_for_children = positioned_context;
+            content_height = tbox_layout_constrain_height_box(style, content_height, container.height, container.height_definite, vertical_edges, height_border_box);
+        tbox_layout_positioned_context context_for_children = children_quirks_context;
         if (style->position != TBOX_STYLE_POSITION_STATIC || tbox_style_has_transform(style)) {
             context_for_children.nearest_ancestor = (tbox_rect){ content_x - padding_left, content_y - padding_top, content_width + padding_left + padding_right, content_height + padding_top + padding_bottom };
             if (tbox_style_has_transform(style))
                 context_for_children.viewport = context_for_children.nearest_ancestor;
         }
-        double min_height = tbox_layout_constrain_height(style, 0.0, container.height, container.height_definite, vertical_edges);
-        double max_height = tbox_layout_constrain_height(style, TBOX_LAYOUT_FLEX_INFINITE, container.height, container.height_definite, vertical_edges);
+        double min_height = tbox_layout_constrain_height_box(style, 0.0, container.height, container.height_definite, vertical_edges, height_border_box);
+        double max_height = tbox_layout_constrain_height_box(style, TBOX_LAYOUT_FLEX_INFINITE, container.height, container.height_definite, vertical_edges, height_border_box);
         double extent     = (kind.grid ? tbox_layout_build_grid : tbox_layout_build_flex)(arena, node, style, styles, fonts, images, content_x, content_y, content_width, content_height, height_definite, min_height, max_height, box, context_for_children);
+        if (positioned_context.cell_measure != NULL && positioned_context.cell_measure->node == node)
+            positioned_context.cell_measure->content_height = extent;
         if (!height_definite)
             content_height = extent;
     } else if (is_text_tag) {
@@ -338,9 +382,9 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
          * contribute words to this box's own text_runs (, real
          * inline formatting context -- see tbox_layout_build_text_runs),
          * never a box of their own. Height is the sum of the wrapped
-         * lines' heights (or one face's line-height for empty text) -- see
+         * lines' heights (zero when content fully collapses) -- see
          * tbox_layout_build_text_runs's doc comment. */
-        tbox_layout_positioned_context context_for_children = positioned_context;
+        tbox_layout_positioned_context context_for_children = children_quirks_context;
         if (style->position != TBOX_STYLE_POSITION_STATIC || tbox_style_has_transform(style)) { /* height unknown yet, same simplification as blocks */
             context_for_children.nearest_ancestor = (tbox_rect){ content_x - padding_left, content_y - padding_top, content_width + padding_left + padding_right, padding_top + padding_bottom };
             if (tbox_style_has_transform(style))
@@ -353,6 +397,8 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
             tbox_layout_build_text_runs(arena, node, text_children, NULL, style, styles, fonts, images, content_x, content_y, content_width, box, &context_for_children, node, style);
         if (new_bfc && tbox_layout_floats_bottom(positioned_context.floats) > content_y + content_height)
             content_height = tbox_layout_floats_bottom(positioned_context.floats) - content_y; /* contains its floats */
+        if (positioned_context.cell_measure != NULL && positioned_context.cell_measure->node == node)
+            positioned_context.cell_measure->content_height = content_height;
         if (tbox_layout_tag(node, "summary") && node->parent != NULL &&
             tbox_layout_tag(node->parent, "details")) {
             bool first_summary = true;
@@ -379,21 +425,32 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
         }
         if (tbox_layout_is_textarea(node)) {
             content_height = tbox_layout_textarea_height(node, style, fonts, container, vertical_edges, content_height);
-        } else if (style->height.kind == TBOX_STYLE_LENGTH_PX || (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && container.height_definite)) {
-            content_height = style->height.kind == TBOX_STYLE_LENGTH_PX ? style->height.value : tbox_style_length_resolve(style->height, container.height);
-            if (style->box_sizing == TBOX_STYLE_BOX_SIZING_BORDER_BOX)
+        } else if (style->height.kind == TBOX_STYLE_LENGTH_PX || (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && height_container.height_definite)) {
+            content_height = style->height.kind == TBOX_STYLE_LENGTH_PX ? style->height.value : tbox_style_length_resolve(style->height, height_container.height);
+            if (height_border_box)
                 content_height = content_height > vertical_edges ? content_height - vertical_edges : 0.0;
         } else if (ratio_height && (!ratio_grows || content_height < ratio_content_height)) {
             content_height = ratio_content_height;
         }
     } else if (is_table) {
-        /* NOVO (table support): a <table>'s content_height is ALWAYS the
-         * summed row heights, same "content always dictates height,
-         * style->height is never consulted" posture is_text_tag already
-         * has above -- no PX/PERCENT `height` branch, no positioned-context
-         * threading for descendants (a `position: absolute` box inside a
-         * table resolving against the table itself is out of scope). */
-        content_height = tbox_layout_table_extended(node, styles) ? tbox_layout_build_table_extended(arena, node, styles, fonts, images, content_x, content_y, &content_width, box, positioned_context) : tbox_layout_build_table_children(arena, node, styles, fonts, images, content_x, content_y, &content_width, box, positioned_context);
+        double minimum_width = tbox_layout_constrain_width(style, 0.0, container.width, horizontal_edges);
+        double minimum_height = 0.0;
+        if (style->height.kind == TBOX_STYLE_LENGTH_PX || (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && height_container.height_definite)) {
+            minimum_height = tbox_style_length_resolve(style->height, height_container.height);
+            if (height_border_box) minimum_height = fmax(0.0, minimum_height - vertical_edges);
+        }
+        minimum_height = tbox_layout_constrain_height_box(style, minimum_height, container.height, container.height_definite, vertical_edges, height_border_box);
+        if (stretch_height) minimum_height = stretched_height;
+        if (forced != NULL && forced->has_height) minimum_height = fmax(0.0, forced->height - vertical_edges);
+        if (empty_table_quirk) minimum_height = 0.0;
+        table_geometry = (tbox_layout_table_geometry){
+            .minimum_width = minimum_width, .minimum_height = minimum_height,
+            .edges = {padding_top + border_top, padding_right + border_right,
+                padding_bottom + border_bottom, padding_left + border_left},
+        };
+        content_height = tbox_layout_build_table_extended(arena, node, styles, fonts, images,
+            content_x, content_y, &content_width, &table_geometry, box, positioned_context);
+        content_y += table_geometry.caption_before;
     } else if (is_table_row) {
         /* NOVO (table support): same posture as the <table> branch above --
          * content always dictates a row's height. */
@@ -415,14 +472,14 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
             switch (style->height.kind) {
             case TBOX_STYLE_LENGTH_PX:
                 content_height = style->height.value;
-                if (style->box_sizing == TBOX_STYLE_BOX_SIZING_BORDER_BOX)
+                if (height_border_box)
                     content_height = content_height > vertical_edges ? content_height - vertical_edges : 0.0;
                 height_definite = true;
                 break;
             case TBOX_STYLE_LENGTH_PERCENT:
-                if (container.height_definite) {
-                    content_height = tbox_style_length_resolve(style->height, container.height);
-                    if (style->box_sizing == TBOX_STYLE_BOX_SIZING_BORDER_BOX)
+                if (height_container.height_definite) {
+                    content_height = tbox_style_length_resolve(style->height, height_container.height);
+                    if (height_border_box)
                         content_height = content_height > vertical_edges ? content_height - vertical_edges : 0.0;
                     height_definite = true;
                 } else {
@@ -443,24 +500,10 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
             height_definite = true;
         }
 
-        /* decide what positioned_context THIS box's own descendants
-         * see, per docs/dev/historico.md "Layout Tree -- containing block
-         * posicionado" -- any non-STATIC position (RELATIVE/ABSOLUTE/FIXED/
-         * STICKY all count as "positioned" for this purpose, same as CSS)
-         * makes this box's own padding_box the nearest_ancestor passed down
-         * to tbox_layout_build_children; `viewport` never changes. Computed
-         * here, before recursing into children, from content_x/content_y/
-         * content_width/content_height as known AT THIS POINT -- for a
-         * positioned box whose OWN height is AUTO, that means `content_height`
-         * is still the 0.0 placeholder above (its real, children-summed
-         * value isn't known until after tbox_layout_build_children returns,
-         * which is too late: children need nearest_ancestor to build
-         * themselves). A documented simplification, not a bug: an
-         * absolute/fixed descendant resolving `bottom` against such an
-         * auto-height ancestor sees a too-small containing block. Not
-         * exercised by this version's minimum test cases (which use a
-         * definite-height or default-flow positioned ancestor). */
-        tbox_layout_positioned_context context_for_children = positioned_context;
+        /* Descendants initially see the current padding box. A top-down
+         * pass before painting replaces vertical dependencies with the
+         * final height, after normal flow has determined it. */
+        tbox_layout_positioned_context context_for_children = children_quirks_context;
         /* A transform makes the box the containing block of its fixed
          * descendants too, as in CSS. */
         if (style->position != TBOX_STYLE_POSITION_STATIC || tbox_style_has_transform(style)) {
@@ -483,14 +526,16 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
             .height_definite = height_definite,
         };
         if (tbox_layout_is_multicol(style) && height_definite) {
-            content_height = tbox_layout_constrain_height(style, content_height, container.height, container.height_definite, vertical_edges);
+            content_height = tbox_layout_constrain_height_box(style, content_height, container.height, container.height_definite, vertical_edges, height_border_box);
             children_container.height = content_height;
         }
         double children_total_height = tbox_layout_is_multicol(style) ?
             tbox_layout_build_multicol(arena, node, style, styles, fonts, images, children_container, box, context_for_children) :
-            tbox_layout_build_children(arena, node, styles, fonts, images, children_container, content_y, box, context_for_children, style);
+            tbox_layout_build_children(arena, node, styles, fonts, images, children_container, content_y, box, context_for_children, style, &margins);
         if (new_bfc && tbox_layout_floats_bottom(positioned_context.floats) > content_y + children_total_height)
             children_total_height = tbox_layout_floats_bottom(positioned_context.floats) - content_y; /* contains its floats */
+        if (positioned_context.cell_measure != NULL && positioned_context.cell_measure->node == node)
+            positioned_context.cell_measure->content_height = children_total_height;
         box->scroll_content_height   = children_total_height;
         /* A list item whose content starts with a block (<li><p>..</p>):
          * no anonymous box took the marker, so it hangs beside that block's
@@ -517,13 +562,36 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
     /* `container-type: size`: size containment, an auto height ignores
      * the content (the box is as tall as min-height and padding make it). */
     if (style->container_type == TBOX_CSS_CONTAINER_SIZE && !is_table && !is_table_row && !ratio_height && !(forced != NULL && forced->has_height) &&
-        !(style->height.kind == TBOX_STYLE_LENGTH_PX || (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && container.height_definite)))
+        !(style->height.kind == TBOX_STYLE_LENGTH_PX || (style->height.kind == TBOX_STYLE_LENGTH_PERCENT && height_container.height_definite)))
         content_height = 0.0;
-    if (stretch_height)
+    if (stretch_height && !is_table)
         content_height = stretched_height; /* text boxes too, not only blocks */
-    content_height = tbox_layout_constrain_height(style, content_height, container.height, container.height_definite, vertical_edges);
-    if (forced != NULL && forced->has_height)
+    if (!is_table) content_height = tbox_layout_constrain_height_box(style, content_height, container.height, container.height_definite, vertical_edges, height_border_box);
+    if (forced != NULL && forced->has_height && !is_table)
         content_height = forced->height > vertical_edges ? forced->height - vertical_edges : 0.0;
+
+    if (is_out_of_flow) {
+        double wrapper_height = content_height + vertical_edges + table_geometry.caption_before + table_geometry.caption_after;
+        double border_y = tbox_layout_absolute_axis(style, false, false, container.y, container.height, wrapper_height, &margin_top, &margin_bottom);
+        double target_y = border_y + border_top + padding_top + table_geometry.caption_before;
+        double dy = target_y - content_y;
+        if (dy != 0) tbox_layout_translate_contained(box, 0, dy);
+        content_y = target_y;
+    }
+    if (is_table) {
+        double border_width = content_width + padding_left + padding_right + border_left + border_right;
+        double target_x;
+        if (is_out_of_flow) {
+            target_x = tbox_layout_absolute_axis(style, true, tbox_layout_containing_direction(node, style, styles), container.x, container.width,
+                border_width, &margin_left, &margin_right) + border_left + padding_left;
+        } else {
+            tbox_layout_block_margins(style, flow_parent != NULL && flow_parent->direction_rtl, container.width, border_width, &margin_left, &margin_right);
+            target_x = container.x + margin_left + border_left + padding_left + relative_x;
+        }
+        double dx = target_x - content_x;
+        if (dx != 0) tbox_layout_translate_contained(box, dx, 0);
+        content_x = target_x;
+    }
 
     box->content_box.x      = content_x;
     box->content_box.y      = content_y;
@@ -554,9 +622,9 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
      * same border_box.x = margin_box.x + margin_left relation used
      * everywhere else in this file. */
     box->margin_box.x      = box->border_box.x - margin_left;
-    box->margin_box.y      = box->border_box.y - margin_top;
+    box->margin_box.y      = box->border_box.y - margin_top - table_geometry.caption_before;
     box->margin_box.width  = box->border_box.width + margin_left + margin_right;
-    box->margin_box.height = box->border_box.height + margin_top + margin_bottom;
+    box->margin_box.height = box->border_box.height + margin_top + margin_bottom + table_geometry.caption_before + table_geometry.caption_after;
 
     if (is_image_input)
         tbox_layout_image_append_run(arena, &image_content, style, box);
@@ -589,5 +657,8 @@ tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_h
         }
     }
 
+    margins.through = margins.through && content_height == 0 && box->text_run_count == 0 &&
+        table_geometry.caption_before == 0 && table_geometry.caption_after == 0;
+    if (out != NULL) *out = margins;
     return box;
 }

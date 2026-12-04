@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Layers across style sheets</title>
+<link rel="stylesheet" href="cascade-layers-sources.css">
+<style>
+body { margin: 24px; font: 16px sans-serif; background: #f3f6fa; color: #24364b; }
+h1 { margin: 0 0 12px; font-size: 26px; }
+.card { padding: 12px; margin: 12px 0; background: white; border-width: 2px; border-style: solid; }
+.card:not(.normal) { border-color: #b9c9da; }
+h2 { font-size: 18px; margin: 0 0 8px; } p { margin: 6px 0; }
+@layer theme { .normal {border-color: #218358;} .important {color: crimson!important;} }
+@layer base { .normal {border-color: crimson;} .important {color: #176c45!important;} }
+@media (min-width: 900px) { @layer conditional-first; }
+@layer conditional-last, conditional-first;
+@layer conditional-first { .conditional { color: #176c45; } }
+@layer conditional-last { .conditional { color: crimson; } }
+</style></head><body>
+<h1>Layers across style sheets</h1>
+<section class="card normal"><h2>Normal declarations</h2><p>The external sheet declares base before theme.</p><p>The green theme border wins.</p></section>
+<section class="card"><h2>Important declarations</h2><p class="important">Green wins because important layer order is reversed.</p></section>
+<section class="card"><h2>Conditional layer order</h2><p class="conditional">Below 900px, the first active mention makes this text green.</p></section>
+</body></html>

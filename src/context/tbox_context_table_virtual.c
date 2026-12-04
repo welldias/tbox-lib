@@ -262,7 +262,8 @@ void tbox_context_virtual_tables_measure(tbox_context *ctx, double viewport_heig
         /* The nearest scroll container, in unscrolled coordinates (scroll
          * offsets are applied after this). */
         const tbox_layout_box *container = top->parent;
-        while (container != NULL && !(container->style != NULL && container->style->overflow_y == TBOX_STYLE_OVERFLOW_Y_AUTO && container->node != NULL))
+        while (container != NULL && !(container->style != NULL &&
+            (container->style->overflow_y == TBOX_STYLE_OVERFLOW_Y_AUTO || container->style->overflow_y == TBOX_STYLE_OVERFLOW_Y_SCROLL) && container->node != NULL))
             container = container->parent;
         const tbox_html_node *container_node = container != NULL ? container->node : NULL;
         if (container_node != vt->container)

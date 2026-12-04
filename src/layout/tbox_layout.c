@@ -5,12 +5,15 @@
 
 tbox_layout_classification tbox_layout_classify(const tbox_html_node *node, const tbox_style *style, const tbox_style_table *styles, const double *row_column_widths, size_t row_column_count) {
     tbox_layout_classification kind = { 0 };
-    kind.text                       = tbox_layout_is_inline_box(node, style, styles) && !tbox_layout_is_multicol(style);
+    bool unsupported                = tbox_layout_unsupported_message(node) != NULL;
+    kind.text                       = unsupported || (tbox_layout_is_inline_box(node, style, styles) && !tbox_layout_is_multicol(style));
     kind.image     = tbox_layout_is_replaced_image(node);
-    kind.table     = node->type == TBOX_HTML_NODE_ELEMENT && tbox_string_view_equal_cstr(node->element.tag_name, "table");
-    kind.table_row = row_column_widths != NULL && row_column_count > 0 && tbox_layout_tag(node, "tr");
+    kind.table     = !kind.image && !unsupported && tbox_layout_table_root(node, style);
+    kind.table_row = row_column_widths != NULL && row_column_count > 0 && tbox_layout_table_role(node, style) == TBOX_STYLE_DISPLAY_TABLE_ROW;
     kind.flex      = (style->display == TBOX_STYLE_DISPLAY_FLEX || style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX) && !tbox_layout_tag(node, "svg") && !kind.image && !kind.table && !kind.table_row && !tbox_layout_tag(node, "input") && !tbox_layout_is_select(node) && !tbox_layout_is_textarea(node);
     kind.grid = (style->display == TBOX_STYLE_DISPLAY_GRID || style->display == TBOX_STYLE_DISPLAY_INLINE_GRID) && !tbox_layout_tag(node, "svg") && !kind.image && !kind.table && !kind.table_row && !tbox_layout_tag(node, "input") && !tbox_layout_is_select(node) && !tbox_layout_is_textarea(node);
+    if (unsupported)
+        kind.flex = kind.grid = false;
     return kind;
 }
 
@@ -183,7 +186,10 @@ static void tbox_layout_emphasis_fonts(tbox_layout_box *box, tbox_font_face_cach
 
 tbox_layout_box *tbox_layout_build(tbox_arena *arena, const tbox_html_node *root, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double viewport_width, double viewport_height) {
     tbox_layout_link_generated(styles, true);
-    tbox_layout_box *box = tbox_layout_build_tree(arena, root, styles, fonts, images, viewport_width, viewport_height);
+    tbox_layout_table_fixup fixup;
+    bool fixed = tbox_layout_fixup_tables(arena, root, styles, &fixup);
+    tbox_layout_box *box = tbox_layout_build_tree(arena, fixed ? fixup.root : root, fixed ? &fixup.styles : styles, fonts, images, viewport_width, viewport_height);
+    if (fixed) tbox_layout_restore_table_nodes(box, &fixup);
     tbox_layout_link_generated(styles, false);
     tbox_layout_emphasis_fonts(box, fonts);
     return box;
@@ -237,8 +243,13 @@ static tbox_layout_box *tbox_layout_build_tree(tbox_arena *arena, const tbox_htm
     tbox_layout_positioned_context root_positioned_context = {
         .nearest_ancestor = viewport_rect,
         .viewport         = viewport_rect,
+        .quirks_height = viewport_height,
+        .quirks_height_definite = tbox_html_document_compat_mode(element->owner_document) == TBOX_HTML_QUIRKS,
     };
     tbox_layout_box *box = tbox_layout_build_element(arena, element, styles, fonts, images, viewport, 0.0, root_positioned_context, NULL, 0);
+    tbox_layout_quirks_fill(box, viewport_rect);
+    tbox_layout_finalize_positioned(arena, box, styles, fonts, images, viewport_rect);
     tbox_layout_finish(box, images, arena, viewport_rect);
+    tbox_layout_scroll_extents(box);
     return box;
 }

@@ -89,6 +89,16 @@ typedef enum tbox_style_display {
     TBOX_STYLE_DISPLAY_INLINE_FLEX,  /* flex container placed like an inline-block */
     TBOX_STYLE_DISPLAY_GRID,
     TBOX_STYLE_DISPLAY_INLINE_GRID,
+    TBOX_STYLE_DISPLAY_TABLE,
+    TBOX_STYLE_DISPLAY_INLINE_TABLE,
+    TBOX_STYLE_DISPLAY_TABLE_CAPTION,
+    TBOX_STYLE_DISPLAY_TABLE_COLUMN_GROUP,
+    TBOX_STYLE_DISPLAY_TABLE_COLUMN,
+    TBOX_STYLE_DISPLAY_TABLE_ROW_GROUP,
+    TBOX_STYLE_DISPLAY_TABLE_HEADER_GROUP,
+    TBOX_STYLE_DISPLAY_TABLE_FOOTER_GROUP,
+    TBOX_STYLE_DISPLAY_TABLE_ROW,
+    TBOX_STYLE_DISPLAY_TABLE_CELL,
 } tbox_style_display;
 
 /* flexbox. Every enum's zero value is the CSS initial value. */
@@ -176,6 +186,8 @@ typedef enum tbox_style_overflow_y {
     TBOX_STYLE_OVERFLOW_Y_VISIBLE,
     TBOX_STYLE_OVERFLOW_Y_AUTO,
     TBOX_STYLE_OVERFLOW_Y_HIDDEN,
+    TBOX_STYLE_OVERFLOW_Y_SCROLL,
+    TBOX_STYLE_OVERFLOW_Y_CLIP,
 } tbox_style_overflow_y;
 
 /* The same values, for `overflow-x`. */
@@ -326,6 +338,8 @@ typedef enum tbox_style_text_align_last {
     TBOX_STYLE_TEXT_ALIGN_LAST_CENTER,
     TBOX_STYLE_TEXT_ALIGN_LAST_RIGHT,
     TBOX_STYLE_TEXT_ALIGN_LAST_JUSTIFY,
+    TBOX_STYLE_TEXT_ALIGN_LAST_START,
+    TBOX_STYLE_TEXT_ALIGN_LAST_END,
 } tbox_style_text_align_last;
 
 typedef enum tbox_style_user_select {
@@ -902,7 +916,7 @@ typedef enum tbox_style_part {
     TBOX_STYLE_PART_STEP_DOWN,            /* ::step-down: number */
     TBOX_STYLE_PART_COLOR_SWATCH,         /* ::color-swatch: color */
     TBOX_STYLE_PART_SELECTION,            /* ::selection: text inputs, textarea */
-    /* The vertical scrollbar of an `overflow-y: auto` box (no standard
+    /* The scrollbars of an `overflow: auto/scroll` box (no standard
      * names exist, hence the -tbox- prefix). The thumb is resolved three
      * times: plain, with :hover (pointer on it) and with :active (dragged,
      * hover included). */
@@ -936,6 +950,7 @@ typedef struct tbox_style_part_style {
      * when inherited `color` has a value. */
     bool color_declared;
     bool background_declared;
+    tbox_style_length min_width;     /* horizontal scrollbar thumb's shortest length; AUTO: built-in */
 } tbox_style_part_style;
 
 typedef enum tbox_style_caption_side {
@@ -1501,8 +1516,7 @@ typedef struct tbox_style {
     bool scrollbar_gutter_stable; /* reserve the vertical scrollbar's inline-end space */
     tbox_style_overscroll overscroll_y; /* not inheritable */
     bool scroll_behavior_smooth; /* `scroll-behavior: smooth`; not inheritable */
-    /* Scroll snapping, vertical axis only (there is no horizontal
-     * scrolling); none inheritable. On the container: */
+    /* Physical vertical snapping; none of these fields are inheritable. */
     tbox_style_scroll_snap_type scroll_snap_type;
     /* On a snap target: its block-axis alignment, and `always`. */
     tbox_style_scroll_snap_align scroll_snap_align;
@@ -1541,6 +1555,16 @@ typedef struct tbox_style {
     const tbox_style_grid_placement *grid_placement; /* out of line; tbox_style_grid_placement_of */
     tbox_style_flex_align justify_items, justify_self;
     /* Grows by supported property; see "Scope" below for what v0 covers. */
+    /* Root axes for logical viewport units, independent of this element. */
+    tbox_style_writing_mode root_writing_mode;
+    tbox_style_overscroll overscroll_x;
+    tbox_style_scroll_snap_type scroll_snap_type_x;
+    tbox_style_scroll_snap_align scroll_snap_align_inline;
+    /* Explicit display or computed transformation suppresses the legacy
+     * native table-tag fallback when display is not a table role. */
+    bool display_table_override;
+    bool display_blockified;
+    tbox_style_display display_before_blockification;
 } tbox_style;
 
 /* Out-of-line parts of tbox_style. Rare, large property groups live in

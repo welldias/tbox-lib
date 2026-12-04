@@ -222,9 +222,9 @@ double tbox_layout_build_flex(tbox_arena *arena, const tbox_html_node *node, con
                 tbox_arena scratch = tbox_arena_create(TBOX_LAYOUT_SCRATCH_BLOCK);
                 tbox_vector words;
                 tbox_vector_init(&words, &scratch, sizeof(tbox_layout_word), 0);
-                tbox_layout_inline_state state = { false, false };
-                tbox_layout_collect_words_in(arena, item->node, item->run_end, style, styles, fonts, images, 0.0, false, true, &state, &words);
-                intrinsic = tbox_layout_measure_words((const tbox_layout_word *)words.data, words.length, tbox_layout_white_space_nowrap(style));
+                tbox_layout_inline_state state = {0};
+                tbox_layout_collect_words_in(arena, item->node, item->run_end, style, styles, fonts, images, 0.0, false, true, &state, &words, NULL);
+                intrinsic = tbox_layout_measure_words(&words, tbox_layout_white_space_nowrap(style));
                 tbox_arena_destroy(&scratch);
             } else {
                 intrinsic = tbox_layout_intrinsic_content(arena, item->node, styles, fonts, images);
@@ -283,7 +283,8 @@ double tbox_layout_build_flex(tbox_arena *arena, const tbox_html_node *node, con
         if (item->anonymous || min_length.kind == TBOX_STYLE_LENGTH_AUTO) {
             /* Automatic minimum size: the content minimum, capped by a
              * specified size; none for scroll containers. */
-            item->min_main = !item->anonymous && s->overflow_y != TBOX_STYLE_OVERFLOW_Y_VISIBLE ? main_edges : content_min;
+            item->min_main = !item->anonymous && (row ? s->overflow_x : s->overflow_y) != TBOX_STYLE_OVERFLOW_Y_VISIBLE &&
+                (row ? s->overflow_x : s->overflow_y) != TBOX_STYLE_OVERFLOW_Y_CLIP ? main_edges : content_min;
             if (has_specified && specified < item->min_main)
                 item->min_main = specified;
         } else if (!tbox_layout_flex_definite(min_length, main_size, main_definite, s, main_edges, &item->min_main)) {

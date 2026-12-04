@@ -51,7 +51,7 @@ static void tbox_multicol_collect(const tbox_layout_box *box, tbox_vector *inter
         tbox_multicol_interval_push(intervals, box->border_box.y, box->border_box.y + box->border_box.height, true);
     bool atomic = box->column_count > 0 || (style != NULL &&
         (style->display == TBOX_STYLE_DISPLAY_FLEX || style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX ||
-         style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK)) || tbox_layout_tag(box->node, "table") || tbox_layout_is_replaced_image(box->node);
+         style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK)) || tbox_layout_table_root(box->node, style) || tbox_layout_is_replaced_image(box->node);
     if (atomic) {
         tbox_multicol_interval_push(intervals, box->border_box.y, box->border_box.y + box->border_box.height, false);
         return;
@@ -302,7 +302,7 @@ double tbox_layout_build_multicol(tbox_arena *arena, const tbox_html_node *node,
     tbox_layout_containing_block narrow = container;
     narrow.width = width;
     tbox_layout_box flow = { 0 };
-    double total = tbox_layout_build_children(arena, node, styles, fonts, images, narrow, container.y, &flow, context, style);
+    double total = tbox_layout_build_children(arena, node, styles, fonts, images, narrow, container.y, &flow, context, style, NULL);
     tbox_vector rules;
     tbox_vector_init(&rules, arena, sizeof(tbox_rect), 0);
     const tbox_layout_box *first = flow.first_child;

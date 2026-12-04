@@ -56,12 +56,24 @@ typedef enum tbox_ua_keyword {
     TBOX_UA_KW_SUB,
     TBOX_UA_KW_SUPER,
     TBOX_UA_KW_CENTER,
+    TBOX_UA_KW_MIDDLE,
+    TBOX_UA_KW_INHERIT,
+    TBOX_UA_KW_BORDER_BOX,
     TBOX_UA_KW_THIN,
     TBOX_UA_KW_CIRCLE,
     TBOX_UA_KW_SQUARE,
     TBOX_UA_KW_UNDERLINE_DOTTED,
     TBOX_UA_KW_OPEN_QUOTE,
     TBOX_UA_KW_CLOSE_QUOTE,
+    TBOX_UA_KW_TABLE,
+    TBOX_UA_KW_TABLE_ROW,
+    TBOX_UA_KW_TABLE_CELL,
+    TBOX_UA_KW_TABLE_CAPTION,
+    TBOX_UA_KW_TABLE_COLUMN,
+    TBOX_UA_KW_TABLE_COLUMN_GROUP,
+    TBOX_UA_KW_TABLE_ROW_GROUP,
+    TBOX_UA_KW_TABLE_HEADER_GROUP,
+    TBOX_UA_KW_TABLE_FOOTER_GROUP,
 } tbox_ua_keyword;
 
 typedef enum tbox_ua_property {
@@ -95,6 +107,7 @@ typedef enum tbox_ua_property {
     TBOX_UA_PROP_CONTENT,
     TBOX_UA_PROP_BORDER_SPACING,
     TBOX_UA_PROP_BORDER_COLOR,
+    TBOX_UA_PROP_BOX_SIZING,
 } tbox_ua_property;
 
 typedef enum tbox_ua_value_kind {
@@ -200,6 +213,8 @@ static const char *tbox_ua_property_name(tbox_ua_property property) {
         return "scrollbar-width";
     case TBOX_UA_PROP_BORDER_COLOR:
         return "border-color";
+    case TBOX_UA_PROP_BOX_SIZING:
+        return "box-sizing";
     }
     return NULL;
 }
@@ -212,6 +227,15 @@ static const char *tbox_ua_keyword_name(tbox_ua_keyword keyword) {
         return "inline";
     case TBOX_UA_KW_INLINE_BLOCK:
         return "inline-block";
+    case TBOX_UA_KW_TABLE: return "table";
+    case TBOX_UA_KW_TABLE_ROW: return "table-row";
+    case TBOX_UA_KW_TABLE_CELL: return "table-cell";
+    case TBOX_UA_KW_TABLE_CAPTION: return "table-caption";
+    case TBOX_UA_KW_TABLE_COLUMN: return "table-column";
+    case TBOX_UA_KW_TABLE_COLUMN_GROUP: return "table-column-group";
+    case TBOX_UA_KW_TABLE_ROW_GROUP: return "table-row-group";
+    case TBOX_UA_KW_TABLE_HEADER_GROUP: return "table-header-group";
+    case TBOX_UA_KW_TABLE_FOOTER_GROUP: return "table-footer-group";
     case TBOX_UA_KW_NONE:
         return "none";
     case TBOX_UA_KW_BOLD:
@@ -236,6 +260,12 @@ static const char *tbox_ua_keyword_name(tbox_ua_keyword keyword) {
         return "super";
     case TBOX_UA_KW_CENTER:
         return "center";
+    case TBOX_UA_KW_MIDDLE:
+        return "middle";
+    case TBOX_UA_KW_INHERIT:
+        return "inherit";
+    case TBOX_UA_KW_BORDER_BOX:
+        return "border-box";
     case TBOX_UA_KW_THIN:
         return "thin";
     case TBOX_UA_KW_CIRCLE:
@@ -284,7 +314,8 @@ static tbox_ua_value_kind tbox_ua_expected_kind(tbox_ua_property property) {
 static bool tbox_ua_keyword_matches_property(tbox_ua_property property, tbox_ua_keyword keyword) {
     switch (property) {
     case TBOX_UA_PROP_DISPLAY:
-        return keyword == TBOX_UA_KW_BLOCK || keyword == TBOX_UA_KW_INLINE || keyword == TBOX_UA_KW_INLINE_BLOCK || keyword == TBOX_UA_KW_NONE;
+        return keyword == TBOX_UA_KW_BLOCK || keyword == TBOX_UA_KW_INLINE || keyword == TBOX_UA_KW_INLINE_BLOCK || keyword == TBOX_UA_KW_NONE ||
+            (keyword >= TBOX_UA_KW_TABLE && keyword <= TBOX_UA_KW_TABLE_FOOTER_GROUP);
     case TBOX_UA_PROP_FONT_WEIGHT:
         return keyword == TBOX_UA_KW_BOLD;
     case TBOX_UA_PROP_LIST_STYLE_TYPE:
@@ -300,11 +331,13 @@ static bool tbox_ua_keyword_matches_property(tbox_ua_property property, tbox_ua_
     case TBOX_UA_PROP_CONTENT:
         return keyword == TBOX_UA_KW_OPEN_QUOTE || keyword == TBOX_UA_KW_CLOSE_QUOTE;
     case TBOX_UA_PROP_VERTICAL_ALIGN:
-        return keyword == TBOX_UA_KW_SUB || keyword == TBOX_UA_KW_SUPER;
+        return keyword == TBOX_UA_KW_SUB || keyword == TBOX_UA_KW_SUPER || keyword == TBOX_UA_KW_MIDDLE || keyword == TBOX_UA_KW_INHERIT;
     case TBOX_UA_PROP_TEXT_ALIGN:
         return keyword == TBOX_UA_KW_CENTER;
     case TBOX_UA_PROP_SCROLLBAR_WIDTH:
         return keyword == TBOX_UA_KW_THIN;
+    case TBOX_UA_PROP_BOX_SIZING:
+        return keyword == TBOX_UA_KW_BORDER_BOX;
     default:
         return false;
     }
@@ -668,6 +701,16 @@ tbox_css_stylesheet *tbox_ua_stylesheet_create(tbox_ua_style_config config) {
     const tbox_ua_rule rules[] = {
         UA_RULE_1("body", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK), UA_QUAD(TBOX_UA_PROP_MARGIN, config.margin.body_px, config.margin.body_px, config.margin.body_px, config.margin.body_px), UA_LEN(TBOX_UA_PROP_FONT_SIZE, config.font.base_px / 16.0, TBOX_UA_UNIT_EM)),
         UA_RULE_1("div", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
+        UA_RULE_2("article", "aside", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
+        UA_RULE_2("main", "nav", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
+        UA_RULE_2("header", "footer", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
+        UA_RULE_2("section", "search", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
+        UA_RULE_2("hgroup", "address", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
+        UA_RULE_2("figure", "figcaption", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
+        UA_RULE_2("html", "form", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
+        UA_RULE_2("blockquote", "menu", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
+        UA_RULE_2("dl", "dt", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
+        UA_RULE_1("dd", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
         UA_RULE_2("details", "summary", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
         UA_RULE_1("summary", UA_QUAD(TBOX_UA_PROP_PADDING, 2, 0, 2, 18)),
         /* As browsers: padding 0.35em 0.75em 0.625em at 16px, 2px inline
@@ -755,12 +798,24 @@ tbox_css_stylesheet *tbox_ua_stylesheet_create(tbox_ua_style_config config) {
         UA_RULE_3("cite", "dfn", "var", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_INLINE), UA_KW(TBOX_UA_PROP_FONT_STYLE, TBOX_UA_KW_ITALIC)),
         UA_RULE_1("big", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_INLINE), UA_LEN(TBOX_UA_PROP_FONT_SIZE, 1.2, TBOX_UA_UNIT_EM)),
         UA_RULE_5("head", "title", "template", "dialog", "datalist", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_NONE)),
+        UA_RULE_5("audio", "video", "object", "embed", "track", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_INLINE_BLOCK), UA_BORDER(1, 128, 128, 128), UA_QUAD(TBOX_UA_PROP_PADDING, 8, 8, 8, 8), UA_COLOR(TBOX_UA_PROP_BACKGROUND_COLOR, 245, 245, 245)),
         UA_RULE_SELECTORS(1, ((const tbox_ua_selector[]){ UA_SEL_ATTR("*", "hidden") }), UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_NONE)),
-        UA_RULE_6("table", "tr", "thead", "tbody", "tfoot", "caption", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_BLOCK)),
+        UA_RULE_1("table", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_TABLE)),
+        UA_RULE_1("tr", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_TABLE_ROW)),
+        UA_RULE_2("td", "th", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_TABLE_CELL)),
+        UA_RULE_1("thead", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_TABLE_HEADER_GROUP)),
+        UA_RULE_1("tbody", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_TABLE_ROW_GROUP)),
+        UA_RULE_1("tfoot", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_TABLE_FOOTER_GROUP)),
+        UA_RULE_1("caption", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_TABLE_CAPTION)),
+        UA_RULE_1("col", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_TABLE_COLUMN)),
+        UA_RULE_1("colgroup", UA_KW(TBOX_UA_PROP_DISPLAY, TBOX_UA_KW_TABLE_COLUMN_GROUP)),
         UA_RULE_1("caption", UA_KW(TBOX_UA_PROP_TEXT_ALIGN, TBOX_UA_KW_CENTER)),
         UA_RULE_1("th", UA_KW(TBOX_UA_PROP_FONT_WEIGHT, TBOX_UA_KW_BOLD), UA_KW(TBOX_UA_PROP_TEXT_ALIGN, TBOX_UA_KW_CENTER)),
-        UA_RULE_1("table", UA_LEN(TBOX_UA_PROP_BORDER_SPACING, 2, TBOX_UA_UNIT_PX)),
+        UA_RULE_1("table", UA_LEN(TBOX_UA_PROP_BORDER_SPACING, 2, TBOX_UA_UNIT_PX), UA_KW(TBOX_UA_PROP_BOX_SIZING, TBOX_UA_KW_BORDER_BOX)),
         UA_RULE_2("td", "th", UA_QUAD(TBOX_UA_PROP_PADDING, 1, 1, 1, 1)),
+        UA_RULE_3("thead", "tbody", "tfoot", UA_KW(TBOX_UA_PROP_VERTICAL_ALIGN, TBOX_UA_KW_MIDDLE)),
+        UA_RULE_3("tr", "td", "th", UA_KW(TBOX_UA_PROP_VERTICAL_ALIGN, TBOX_UA_KW_INHERIT)),
+        UA_RULE_SELECTORS(1, ((const tbox_ua_selector[]){ UA_SEL_DESC("table >", "tr") }), UA_KW(TBOX_UA_PROP_VERTICAL_ALIGN, TBOX_UA_KW_MIDDLE)),
         /* Control parts (docs/10-formularios-e-controles.md, "Partes dos
          * controles"). Fills, thumbs and marks declare no color: they
          * default to accent-color in the painters. */

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Table height distribution</title>
+<style>
+body { margin:20px; font:14px/20px sans-serif; }
+h1 { margin:0 0 16px; font-size:24px; line-height:30px; }
+.grid { display:grid; grid-template-columns:220px 220px 220px; gap:18px; }
+p { margin:0 0 6px; }
+.host { width:210px; height:120px; border:1px solid #aab; }
+table { width:180px; height:100px; border:2px solid #456; border-spacing:0; background:#e8eff6; }
+td { padding:0; border:1px solid #889; }
+b { display:block; width:30px; height:20px; background:#238653; }
+.percent table { height:75%; }
+.edges table { padding:8px; }
+.content table { height:10px; max-height:10px; }
+.content b { height:40px; }
+.empty table { height:80px; }
+caption { height:20px; background:#f4cccc; }
+.spanning table { caption-side:bottom; }
+.groups table { height:80px; }
+.groups caption { height:8px; }
+.groups caption.bottom { caption-side:bottom; }
+.groups b { height:10px; }
+.groups thead b { background:#2563eb; }
+.groups tfoot b { background:#c43e3e; }
+.baseline table { height:auto; }
+.baseline td { vertical-align:baseline; padding:0; }
+.baseline .small { font:16px/20px sans-serif; padding-top:15px; padding-bottom:7px; }
+.baseline .large { font:32px/40px sans-serif; padding-bottom:3px; }
+.baseline .blank { height:60px; }
+</style>
+</head>
+<body>
+<h1>Table height distribution</h1>
+<div class="grid">
+<section><p>Top caption outside the grid</p><div class="host"><table><caption></caption><tr><td><b></b></td></tr><tr><td><b></b></td></tr></table></div></section>
+<section class="spanning"><p>Spanning cell and bottom caption</p><div class="host"><table><caption></caption><tr><td rowspan="2"><b></b></td><td><b></b></td></tr><tr><td><b></b></td></tr></table></div></section>
+<section class="percent"><p>Percentage of a definite host</p><div class="host"><table><tr><td><b></b></td></tr><tr><td><b></b></td></tr></table></div></section>
+<section class="edges"><p>Border-box with padding</p><div class="host"><table><tr><td><b></b></td></tr><tr><td><b></b></td></tr></table></div></section>
+<section class="content"><p>Content exceeds height and max</p><div class="host"><table><tr><td><b></b></td></tr><tr><td><b></b></td></tr></table></div></section>
+<section class="empty"><p>Empty table with a height</p><div class="host"><table></table></div></section>
+<section class="groups"><p>Headers, footers and captions</p><div class="host"><table>
+<caption></caption><tfoot><tr><td><b></b></td></tr></tfoot>
+<tbody><tr><td><b></b></td></tr></tbody>
+<thead><tr><td><b></b></td></tr></thead>
+</table></div></section>
+<section class="baseline"><p>Shared baseline with an empty cell</p><div class="host"><table><tr>
+<td class="small">A</td><td class="large">B</td><td class="blank"></td>
+</tr></table></div></section>
+</div>
+</body>
+</html>

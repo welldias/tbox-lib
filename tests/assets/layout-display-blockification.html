@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Computed display transformations</title>
+<style>
+body { margin:20px; font:14px/20px sans-serif; color:#123456; }
+h1 { margin:0 0 18px; font-size:24px; line-height:30px; }
+.grid { display:grid; grid-template-columns:220px 220px 220px; gap:18px; }
+section { height:180px; }
+p { margin:0 0 10px; }
+.host { width:190px; height:100px; background:#edf0f4; }
+.absolute .host, .positioned-table .host { position:relative; }
+.item { width:60px; height:30px; background:#286e98; color:white; }
+.cell { display:table-cell; }
+.row { display:table-row; }
+.float .item { float:left; }
+.absolute .item { position:absolute; top:12px; left:15px; }
+.flex .host { display:flex; gap:8px; }
+.flex .item+.item { background:#238653; }
+.grid-items .host { display:grid; grid-template-columns:80px 80px; gap:8px; }
+.inline-table { display:inline-table; position:absolute; top:10px; left:10px; border-spacing:0; }
+.inline-table .cell { width:60px; height:25px; background:#286e98; color:white; }
+.native table { display:block; width:190px; }
+.native td { padding:0; width:35px; height:30px; background:#238653; color:white; }
+.native td:first-child { display:block; background:#286e98; }
+</style>
+</head>
+<body>
+<h1>Computed display transformations</h1>
+<div class="grid">
+<section class="float"><p>Floated table-cell becomes a block</p><div class="host"><span class="cell item">Float</span> Text</div></section>
+<section class="absolute"><p>Positioned cell becomes a block</p><div class="host"><span class="cell item">Absolute</span></div></section>
+<section class="flex"><p>Cells become ordinary Flex items</p><div class="host"><span class="cell item">First</span><span class="cell item">Second</span></div></section>
+<section class="grid-items"><p>Rows become ordinary Grid items</p><div class="host"><span class="row item">First</span><span class="row item">Second</span></div></section>
+<section class="positioned-table"><p>Positioned inline-table stays a table</p><div class="host"><span class="inline-table"><span class="row"><span class="cell">A</span><span class="cell">B</span></span></span></div></section>
+<section class="native"><p>Native table and cell overrides</p><div class="host"><table><tr><td>A</td><td>B</td></tr></table></div></section>
+</div>
+</body>
+</html>

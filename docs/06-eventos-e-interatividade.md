@@ -9,6 +9,11 @@ com a mesma regra `nonzero`/`evenodd` da pintura. Um descendente fora do recorte
 não recebe eventos, mesmo se sua border box contiver o ponto. Barras de rolagem
 respeitam esses recortes tanto na pintura quanto ao iniciar um arrasto.
 
+Wrappers anônimos de tabela têm node=NULL; controles e demais elementos
+conservam o nó original para foco, hit testing e bubbling. Elementos com
+display table-column/table-column-group e seus descendentes não recebem
+foco: esses papéis não produzem conteúdo interativo visível.
+
 ## Caminho de um evento
 
 ### Ciclo de vida da aplicação
@@ -179,6 +184,8 @@ comportamento independente da modalidade.
   `open` no DOM. Sem `open`, só o primeiro `<summary>` ocupa espaço e recebe
   eventos; não há título automático quando ele falta nem agrupamento pelo
   atributo `name`. Veja `tests/assets/forms-grouping.html`.
+- Filhos de `audio`, `video`, `object`, `embed` e `track` não recebem foco:
+  esses elementos mostram somente o placeholder de recurso não suportado.
 - **`<map>`/`<area>`** associam regiões `rect`, `circle`, `poly` ou `default`
   a um `<img usemap="#nome">`. O clique usa coordenadas proporcionais ao
   tamanho desenhado e entrega o nó `<area>` aos handlers C; áreas com `href`
@@ -206,6 +213,17 @@ UTF-8 já composto. UTF-8 inválido e caracteres de controle são descartados
 funcionam; composição por IME ainda não (ver
 [Débito técnico](dev/debito-tecnico.md#composição-de-texto-ime)).
 
+Setas horizontais e clique de input/textarea percorrem posições visuais
+bidi, conservando fronteiras de grafemas estendidos Unicode 18.0. Seleção
+por Shift/arrasto guarda um intervalo lógico que pode aparecer em várias
+áreas separadas. Uma afinidade distingue as duas posições visuais do mesmo
+offset e as duas linhas de uma quebra suave. Home/End vão ao início/fim
+lógico da linha; Ctrl+Home/End, do documento. Up/Down conservam a coluna
+visual desejada, mesmo ao atravessar uma linha curta. Backspace/Delete
+removem grafemas em ordem lógica. Mutações que unem grafemas vizinhos
+normalizam o caret e invalidam mapas anteriores. Escrita vertical e IME
+continuam como extensões separadas.
+
 ## Pseudo-classes dinâmicas
 
 | Pseudo-classe | Atualizada por |
@@ -220,14 +238,54 @@ contexto) e é aplicado aos seletores no início de cada frame.
 
 ## Rolagem
 
+overflow:scroll conserva um valor computado próprio e mostra a barra mesmo
+sem excesso; o polegar ocupa o trilho quando não há deslocamento possível.
+hidden permite revelação de foco e offsets internos, mas não roda/barra;
+auto mostra a barra quando o conteúdo excede o port. clip recorta sem
+rolagem, revelação de foco ou scrollport para sticky. Recortes com um eixo
+visible preservam esse eixo aberto na pintura e no hit testing.
+
+A extensão horizontal usa dois estados independentes por nó no contexto:
+offset, animação e gesto de snap pertencem ao eixo. O layout mede os limites
+antes da rolagem, incluindo overflow à esquerda em RTL; offsets horizontais
+negativos deslocam o conteúdo para a direita. Um único algoritmo de barra
+é orientado pelo eixo, com trilhos encurtados no canto quando há duas barras.
+Foco e tradução atualizam retângulos, line_y, bordas de tabela, regras de
+coluna e matrizes; fixed com referência externa não acompanha o conteúdo.
+A API scroll_axes recebe deltas físicos x/y, e scroll preserva o contrato
+vertical anterior. O backend encaminha ambos os eixos de entrada.
+Snap e overscroll passam a escolher o eixo físico a partir do valor CSS e
+do writing-mode. O alinhamento de snap preserva os dois valores, block e
+inline; start/end seguem a direção do contêiner. Tempos, proximidade e
+scroll-snap-stop continuam por eixo, com offsets negativos em RTL.
+
+O complemento de snap reúne candidatos na arena temporária da consulta.
+Áreas fora do snapport no outro eixo são descartadas. Áreas maiores que o
+port permitem posições intermediárias nos intervalos sem pontos próximos;
+subáreas ainda fornecem encaixes locais. Cada eixo conserva a identidade
+do alvo, sem dereferenciar nós antigos, e recalcula seu offset quando o
+layout muda. A tradução de conteúdo ocorre depois de resolver ambos os
+eixos. Geometria projetada de transforms e escrita ortogonal fica na família
+correspondente. Referência: [CSS Scroll Snap, §4–5](https://drafts.csswg.org/css-scroll-snap-1/).
+
 Blocos com `overflow-y: auto` (ou `scroll`) rolam com a roda do mouse e
 mostram barras de rolagem com polegar arrastável e clique na trilha
 (página a página). `scrollbar-width` e `scrollbar-color` estilizam a barra;
 `scrollbar-width: none` mantém a rolagem sem desenhar a barra. Rolagem
-horizontal de container ainda não existe. `position: sticky` (eixo vertical)
+horizontal de container usa scroll_axes, eventos do backend e a barra inferior.
+`position: sticky` (dois eixos)
 segura a caixa contra a borda do scrollport.
+Em cada eixo, sticky usa os insets e o scrollport ancestral correspondente;
+hidden também estabelece esse limite. A view rectangle cresce para caber
+na border box quando os dois insets a deixam menor. O deslocamento fica
+limitado pelo containing block e usa a mesma translação de geometria que
+atualiza as decorações. Referência: [CSS Position — Sticky](https://drafts.csswg.org/css-position-3/#sticky-pos).
 
 ### Partes da barra
+
+As partes usam min-width para o mínimo do polegar horizontal e min-height
+para o vertical. O contexto conserva o eixo do polegar sob o ponteiro;
+hover/active alteram apenas esse polegar, mesmo quando o nó tem duas barras.
 
 O CSS padrão só tem `scrollbar-width` (`auto`/`thin`/`none`) e
 `scrollbar-color`. Para o resto, o tbox tem duas partes próprias, com
@@ -243,7 +301,7 @@ prefixo `-tbox-` por não existir nome padrão:
 | Parte | O que muda | Padrão |
 |---|---|---|
 | `::-tbox-scrollbar-track` | `width` (a largura da barra), fundo, borda, raio | 6px (`thin`; 10px com `scrollbar-width: auto`); cor de `scrollbar-color` ou transparente |
-| `::-tbox-scrollbar-thumb` | fundo, borda, raio, `margin` (recuo dentro do trilho), `min-height` | cor de `scrollbar-color` ou `#646e7a`; pílula (raio 50%); recuo de 1px; mínimo 18px |
+| `::-tbox-scrollbar-thumb` | fundo, borda, raio, `margin` (recuo dentro do trilho), `min-width` horizontal e `min-height` vertical | cor de `scrollbar-color` ou `#646e7a`; pílula (raio 50%); recuo de 1px; mínimo 18px |
 
 O padrão é discreto: a folha UA dá `* { scrollbar-width: thin }`, o trilho
 é transparente e o polegar é uma pílula de 4px visíveis. Para a barra
@@ -268,27 +326,29 @@ relógio das transições. A roda e o arrasto do polegar continuam imediatos
 (são manipulação direta) e interrompem uma animação em curso; com
 `prefers_reduced_motion` tudo é imediato.
 
-**Scroll snap** (só eixo vertical): num bloco com `scroll-snap-type: y`
-(ou `block`/`both`; `mandatory` ou `proximity`, o padrão), os filhos com
-`scroll-snap-align: start | center | end` (o primeiro valor, o do eixo de
-bloco) são pontos de encaixe, contando `scroll-margin` do filho e
+**Scroll snap**: num bloco com `scroll-snap-type: x | y | block | inline | both`
+(`mandatory` ou `proximity`, o padrão), os filhos com
+`scroll-snap-align: none | start | center | end` são pontos de encaixe.
+Dois valores definem block e inline; um valor se repete nos dois eixos.
+O cálculo conta `scroll-margin` do filho e
 `scroll-padding` do bloco. Quando a roda fica parada por 0,15 s — ou ao
 soltar o polegar da barra, ou depois de um clique na trilha — o bloco
 desliza (0,3 s, imediato com `prefers_reduced_motion`) até o ponto mais
-próximo; com `proximity`, só se ele estiver a até um terço da altura
+próximo; com `proximity`, só se ele estiver a até um terço da dimensão
 visível. Um ponto com `scroll-snap-stop: always` entre o início e o fim do
 gesto o segura. Revelar o controle focado não encaixa, e um layout que muda
-(redimensionar a janela) não reencaixa. As formas `x`/`inline` são aceitas
-sem efeito.
+(redimensionar a janela) não reencaixa. Eixos de both escolhem pontos
+independentes. Caixas maiores que o snapport, visibilidade no outro eixo,
+resnapping e a forma experimental pair ainda requerem complemento.
 
 Quando uma rolagem pela roda chega ao limite de um bloco, ela passa para o
 ancestral rolável; `overscroll-behavior: contain` ou `none` (ou as formas
-`-y`/`-block`) interrompe essa passagem. Ao revelar o controle focado, o
+`-x`/`-y`/`-block`/`-inline`) interrompe essa passagem por eixo. Ao revelar o controle focado, o
 `scroll-padding` do bloco rolável encolhe a área visível e o
 `scroll-margin` do controle aumenta a caixa a manter visível; as formas
-lógicas e os lados de cada uma são aceitos, mas só o eixo vertical tem
-efeito. As formas `-x`/`-inline` de `overscroll-behavior` são aceitas sem
-efeito.
+lógicas e os lados de cada uma são aceitos nos dois eixos. Isso inclui
+offset negativo no scrollport RTL. A integração completa dos referenciais
+ortogonais continua no pacote de escrita vertical.
 
 ## Redimensionar (`resize`)
 

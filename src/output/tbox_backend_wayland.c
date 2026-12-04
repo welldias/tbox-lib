@@ -858,10 +858,12 @@ static void tbox_backend_wayland_pointer_axis(void *data, struct wl_pointer *poi
     (void)pointer;
     (void)time;
     tbox_backend_wayland *backend = data;
-    if (backend->pointer_has_focus && axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+    if (backend->pointer_has_focus && (axis == WL_POINTER_AXIS_VERTICAL_SCROLL || axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL)) {
         tbox_backend_wayland_push_event(backend, (tbox_input_event){
             .kind = TBOX_INPUT_POINTER_SCROLL,
-            .data.scroll = {backend->pointer_x, backend->pointer_y, wl_fixed_to_double(value)},
+            .data.scroll = {.x = backend->pointer_x, .y = backend->pointer_y,
+                .delta_y = axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? wl_fixed_to_double(value) : 0.0,
+                .delta_x = axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? wl_fixed_to_double(value) : 0.0},
         });
     }
 }

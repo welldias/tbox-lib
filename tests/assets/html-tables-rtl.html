@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Table column direction</title>
+<style>
+body { margin:20px; font:14px/20px sans-serif; color:#123456; }
+h1 { margin:0 0 18px; font-size:24px; line-height:30px; }
+.grid { display:grid; grid-template-columns:220px 220px 220px; gap:18px; }
+section { height:180px; }
+p { margin:0 0 10px; }
+table,.table { width:190px; border-spacing:4px; border:1px solid #234; }
+td,.cell { height:26px; padding:0; text-align:center; vertical-align:middle; background:#dce8ef; }
+.rtl { direction:rtl; }
+.a { background:#286e98; color:white; }
+.b { background:#238653; color:white; }
+.c { background:#dca563; }
+.grouped td { background:transparent; }
+.grouped colgroup { background:#9ac5e0; }
+.grouped col { width:50px; }
+.grouped col.last { background:#a8d9bb; }
+.collapsed { border-collapse:collapse; border:0; }
+.collapsed td { width:60px; border-left:4px solid red; border-right:4px solid blue; }
+.table { display:table; }
+.row { display:table-row; }
+.cell { display:table-cell; }
+</style>
+</head>
+<body>
+<h1>Table column direction</h1>
+<div class="grid">
+<section><p>Left-to-right reference</p><table><tr><td class="a">A</td><td class="b">B</td><td class="c">C</td></tr></table></section>
+<section><p>Same source in right-to-left order</p><table class="rtl"><tr><td class="a">A</td><td class="b">B</td><td class="c">C</td></tr></table></section>
+<section><p>Column and row spans in RTL</p><table class="rtl"><tr><td rowspan="2" class="a">A</td><td colspan="2" class="b">B</td></tr><tr><td class="c">C</td><td>D</td></tr></table></section>
+<section><p>Column group backgrounds</p><table class="rtl grouped"><colgroup><col><col></colgroup><col class="last"><tr><td>A</td><td>B</td><td>C</td></tr></table></section>
+<section><p>Physical borders and RTL tie order</p><table class="rtl collapsed"><tr><td>A</td><td>B</td><td>C</td></tr></table></section>
+<section><p>CSS table roles in RTL</p><div class="table rtl"><div class="row"><div class="cell a">A</div><div class="cell b">B</div></div><div class="row"><div class="cell">C</div><div class="cell c">D</div></div></div></section>
+</div>
+</body>
+</html>

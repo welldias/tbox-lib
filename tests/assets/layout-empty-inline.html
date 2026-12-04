@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Empty inline fragments</title>
+<style>
+body { margin:20px; font:14px/20px sans-serif; color:#123456; }
+h1 { margin:0 0 18px; font-size:24px; line-height:30px; }
+.grid { display:grid; grid-template-columns:220px 220px 220px; gap:18px; }
+section { height:150px; }
+p { margin:0 0 12px; }
+.host { width:180px; height:90px; background:#edf0f4; }
+.target { margin:0; font:16px/20px sans-serif; }
+.bar { height:8px; width:70px; background:#238653; }
+.margin span { margin:0 12px; }
+.padding span { padding:0 12px; }
+.border span { border-left:12px solid #286e98; }
+.vertical span { padding:12px 0; }
+.tall span { margin:0 12px; line-height:60px; }
+.text span { margin:0 12px; }
+</style>
+</head>
+<body>
+<h1>Empty inline fragments</h1>
+<div class="grid">
+<section class="margin"><p>Horizontal margin only</p><div class="host"><p class="target"><span></span></p><div class="bar"></div></div></section>
+<section class="padding"><p>Horizontal padding</p><div class="host"><p class="target"><span></span></p><div class="bar"></div></div></section>
+<section class="border"><p>Horizontal border</p><div class="host"><p class="target"><span></span></p><div class="bar"></div></div></section>
+<section class="vertical"><p>Vertical padding only</p><div class="host"><p class="target"><span></span></p><div class="bar"></div></div></section>
+<section class="tall"><p>Margin and tall line-height</p><div class="host"><p class="target"><span> </span></p><div class="bar"></div></div></section>
+<section class="text"><p>Margin around visible text</p><div class="host"><p class="target"><span>Text</span></p><div class="bar"></div></div></section>
+</div>
+</body>
+</html>

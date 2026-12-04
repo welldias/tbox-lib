@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blocks inside inline elements</title>
+<style>
+body { margin:24px; font:16px/20px sans-serif; }
+h1 { margin:0 0 20px; font-size:24px; line-height:28px; }
+.grid { display:grid; grid-template-columns:346px 346px; gap:24px; }
+.label { margin:0 0 8px; }
+.host { width:300px; padding:8px; border:1px solid #889; background:#f3f6fa; }
+i { display:block; height:30px; font-style:normal; background:#c8e1d4; }
+b { font-weight:normal; color:#235ca3; }
+.margins i { margin:10px 0 15px; }
+button { width:40px; height:20px; padding:0; border:0; font:inherit; background:#d8e6f6; }
+</style>
+</head>
+<body>
+<h1>Blocks inside inline elements</h1>
+<div class="grid">
+<div><p class="label">Before, block, after</p><div class="host"><span>Before<i>Block</i>After</span></div></div>
+<div class="margins"><p class="label">Block margins stay in flow</p><div class="host"><span>Before<i>Block</i>After</span></div></div>
+<div><p class="label">Nested inline fragments retain their style</p><div class="host"><span>Before <b>blue<i>Block</i>blue</b> after</span></div></div>
+<div><p class="label">Controls keep their identity</p><div class="host"><span>Before<i>Block</i><button>Next</button> after</span></div></div>
+</div>
+</body>
+</html>

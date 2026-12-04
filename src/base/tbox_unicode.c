@@ -20,6 +20,17 @@ static bool tbox_unicode_in_ranges(uint32_t cp, const tbox_unicode_range *ranges
     return false;
 }
 
+bool tbox_unicode_is_default_ignorable(uint32_t cp) {
+    static const tbox_unicode_range ranges[] = {
+#include "tbox_unicode_ignorable.inc"
+    };
+    return tbox_unicode_in_ranges(cp, ranges, sizeof(ranges) / sizeof(ranges[0]));
+}
+
+bool tbox_unicode_is_variation_selector(uint32_t cp) {
+    return (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xE0100 && cp <= 0xE01EF);
+}
+
 bool tbox_unicode_is_open_punctuation(uint32_t cp) {
     static const tbox_unicode_range ranges[] = {
         { 0x28,   0x28   },

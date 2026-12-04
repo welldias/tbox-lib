@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSS nesting</title>
+<style>
+body { margin: 24px; font: 16px sans-serif; color: #24364b; background: #f3f6fa; }
+h1 { margin: 0 0 12px; font-size: 26px; }
+.card {
+  margin: 12px 0; padding: 12px; background: white; border: 2px solid #b9c9da;
+  > h2 { margin: 0 0 8px; font-size: 18px; color: #315b88; }
+  &.ready { border-color: #218358; }
+  p { margin: 6px 0; }
+  &:has(> .note) { background: #fff7e8; }
+  @media (min-width: 600px) { > h2 { color: #176c45; } }
+}
+.order { color: crimson; & { color: #315b88; } color: #176c45; }
+.card, #never-present { .specificity { color: #176c45; } }
+.card .specificity { color: crimson; }
+.scope-demo {
+  @scope (&) to (> .limit) {
+    :scope { border-color: #218358; }
+    > p { color: #176c45; }
+  }
+}
+</style></head><body>
+<h1>CSS nesting</h1>
+<section class="card ready"><h2>Parent references and child selectors</h2><p>The heading uses a nested media rule.</p></section>
+<section class="card"><h2>Relational matching</h2><p class="note">A nested :has() gives this card a pale background.</p></section>
+<section class="card"><h2>Declaration order and specificity</h2><p class="order">Green wins after the nested rule.</p><p class="specificity">Green uses the largest parent specificity.</p></section>
+<section class="card scope-demo"><h2>Scope inside a style rule</h2><p>Green is inside the scope.</p><div class="limit"><p>This text stays outside its limit.</p></div></section>
+</body></html>

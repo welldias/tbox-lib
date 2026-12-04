@@ -615,6 +615,23 @@ static int test_dom_change_redraws(void) {
     tbox_app_close(app);
     return failures;
 }
+static int test_scroll_event_axes(void) {
+    int failures = 0;
+    tbox_app *app = tbox_test_app_with_html("<body style='margin:0'><div id='port' style='width:100px;height:60px;overflow:auto'>"
+        "<div style='width:300px;height:180px'></div></div></body>");
+    TBOX_TEST_REQUIRE(app != NULL);
+    tbox_app_step(app);
+    app->backend->events[app->backend->count++] = (tbox_input_event){.kind = TBOX_INPUT_POINTER_SCROLL,
+        .data.scroll = {.x = 10, .y = 10, .delta_x = 40, .delta_y = 30}};
+    unsigned presents = app->backend->presents;
+    tbox_app_step(app);
+    const tbox_scroll_state *state = app->ctx->scroll_states;
+    while (state != NULL && (state->axes[0].y != 30 || state->axes[1].y != 40)) state = state->next;
+    TBOX_TEST_ASSERT(state != NULL && app->backend->presents == presents + 1);
+    tbox_app_close(app);
+    return failures;
+}
+
 int main(void) {
-    return test_dom_change_redraws() + test_document_events() + test_document_registration_lifetime() + test_lifecycle() + test_reentrancy() + test_close_paths() + test_cleanup() + test_existing_callbacks() + test_independent_windows() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    return test_scroll_event_axes() + test_dom_change_redraws() + test_document_events() + test_document_registration_lifetime() + test_lifecycle() + test_reentrancy() + test_close_paths() + test_cleanup() + test_existing_callbacks() + test_independent_windows() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

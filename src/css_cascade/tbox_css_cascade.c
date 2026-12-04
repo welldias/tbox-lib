@@ -1,3 +1,4 @@
+#include "css_parser/tbox_css_nesting.h"
 #include "svg/tbox_svg_internal.h"
 #include <tbox/css_cascade.h>
 
@@ -213,57 +214,10 @@ static tbox_string_view tbox_css_cascade_copy_view(tbox_arena *arena, tbox_strin
     return tbox_string_view_make(copy, view.size);
 }
 
-/* Pseudo-elements are kept with their "::" (the parser also turns CSS2's
- * :before/:after/:first-line/:first-letter into that form); they weigh
- * like a type selector. */
-static bool tbox_css_cascade_is_known_pseudo_element(tbox_string_view name) {
-    if (name.size > 2 && name.data[0] == ':' && name.data[1] == ':')
-        return true;
-    static const char *const pseudo_elements[] = { "before", "after", "first-line", "first-letter" };
-    for (size_t i = 0; i < sizeof(pseudo_elements) / sizeof(pseudo_elements[0]); i++) {
-        if (tbox_string_view_equal_ascii_ci(name, tbox_string_view_from_cstr(pseudo_elements[i]))) {
-            return true;
-        }
-    }
-    return false;
-}
-
 tbox_css_specificity tbox_css_cascade_specificity(const tbox_css_selector *selector) {
-    tbox_css_specificity spec = { 0, 0, 0 };
-    if (selector == NULL) {
-        return spec;
-    }
-
-    for (size_t i = 0; i < selector->simple_selector_count; i++) {
-        const tbox_css_simple_selector *item = &selector->simple_selectors[i];
-        switch (item->kind) {
-        case TBOX_CSS_SIMPLE_SELECTOR_ID:
-            spec.a++;
-            break;
-        case TBOX_CSS_SIMPLE_SELECTOR_CLASS:
-        case TBOX_CSS_SIMPLE_SELECTOR_ATTRIBUTE:
-            spec.b++;
-            break;
-        case TBOX_CSS_SIMPLE_SELECTOR_PSEUDO:
-            if (tbox_string_view_equal_cstr(item->name, "not") && item->negated_selector != NULL) {
-                const tbox_css_simple_selector *nested = item->negated_selector;
-                if (nested->kind == TBOX_CSS_SIMPLE_SELECTOR_ID) spec.a++;
-                else if (nested->kind == TBOX_CSS_SIMPLE_SELECTOR_CLASS || nested->kind == TBOX_CSS_SIMPLE_SELECTOR_ATTRIBUTE) spec.b++;
-                else if (nested->kind == TBOX_CSS_SIMPLE_SELECTOR_TYPE) spec.c++;
-            } else if (tbox_css_cascade_is_known_pseudo_element(item->name)) {
-                spec.c++;
-            } else {
-                spec.b++;
-            }
-            break;
-        case TBOX_CSS_SIMPLE_SELECTOR_TYPE:
-            spec.c++;
-            break;
-        case TBOX_CSS_SIMPLE_SELECTOR_UNIVERSAL:
-            break;
-        }
-    }
-    return spec;
+    unsigned components[3];
+    tbox_css_selector_specificity_components(selector, components);
+    return (tbox_css_specificity){components[0], components[1], components[2]};
 }
 
 int tbox_css_cascade_specificity_compare(tbox_css_specificity x, tbox_css_specificity y) {
@@ -343,7 +297,8 @@ int tbox_css_cascade_priority_compare(const tbox_css_resolved_declaration *a,
     /* Cascade layers: for normal declarations a rule outside every layer
      * (0) beats any layer and a later layer beats an earlier one; for
      * !important the order reverses. */
-    unsigned layer_a = a->ruleset != NULL ? a->ruleset->layer : 0, layer_b = b->ruleset != NULL ? b->ruleset->layer : 0;
+    unsigned layer_a = a->layer_order != 0 ? a->layer_order : a->ruleset != NULL ? a->ruleset->layer : 0;
+    unsigned layer_b = b->layer_order != 0 ? b->layer_order : b->ruleset != NULL ? b->ruleset->layer : 0;
     if (layer_a != layer_b) {
         int later = layer_a == 0 ? 1 : layer_b == 0 ? -1 : layer_a > layer_b ? 1 : -1;
         return a->important ? -later : later;
@@ -362,22 +317,68 @@ static bool tbox_css_cascade_wins_or_ties(const tbox_css_resolved_declaration *c
     return tbox_css_cascade_priority_compare(candidate, existing) >= 0;
 }
 
+typedef struct tbox_css_cascade_storage {
+    tbox_arena arena;
+    tbox_css_cascade_history history;
+} tbox_css_cascade_storage;
+
+tbox_css_cascade_history tbox_css_cascade_history_of(const tbox_css_computed_style *style) {
+    if (style == NULL || style->reserved_ == NULL) return (tbox_css_cascade_history){0};
+    return ((const tbox_css_cascade_storage *)style->reserved_)->history;
+}
+
+bool tbox_css_cascade_is_rollback(tbox_string_view value) {
+    value = tbox_string_view_trim_ascii_space(value);
+    return tbox_style_is(value, "revert") || tbox_style_is(value, "revert-layer");
+}
+
+bool tbox_css_cascade_rollback_allows(const tbox_css_resolved_declaration *candidate,
+    const tbox_css_resolved_declaration *rollback) {
+    if (tbox_style_is(tbox_string_view_trim_ascii_space(rollback->value), "revert")) {
+        tbox_css_origin origin = rollback->origin == TBOX_CSS_ORIGIN_AUTHOR_INLINE ? TBOX_CSS_ORIGIN_AUTHOR : rollback->origin;
+        return candidate->origin < origin;
+    }
+    if (rollback->origin == TBOX_CSS_ORIGIN_AUTHOR_INLINE && rollback->important)
+        return candidate->origin != TBOX_CSS_ORIGIN_AUTHOR_INLINE;
+    tbox_css_resolved_declaration limit = *rollback, test = *candidate;
+    limit.important = false;
+    limit.specificity = test.specificity = (tbox_css_specificity){0};
+    limit.scope_hops = test.scope_hops = 0;
+    limit.source_order = test.source_order = 0;
+    return tbox_css_cascade_priority_compare(&test, &limit) < 0;
+}
+
+/* Exact-name cascade. Style additionally projects shorthand/all rollback
+ * over their longhands using the retained candidates. */
+static void tbox_css_cascade_rollbacks(tbox_vector *winners, const tbox_vector *history) {
+    for (size_t w = 0; w < winners->length; w++) {
+        tbox_css_resolved_declaration *winner = tbox_vector_at(winners, w);
+        if (!tbox_css_cascade_is_rollback(winner->value)) continue;
+        tbox_css_resolved_declaration boundary = *winner;
+        for (size_t step = 0; step < history->length; step++) {
+            const tbox_css_resolved_declaration *next = NULL;
+            for (size_t i = 0; i < history->length; i++) {
+                const tbox_css_resolved_declaration *candidate = tbox_vector_at_const(history, i);
+                if (!tbox_string_view_equal(candidate->property, winner->property) ||
+                    !tbox_css_cascade_rollback_allows(candidate, &boundary)) continue;
+                if (next == NULL || tbox_css_cascade_wins_or_ties(candidate, next)) next = candidate;
+            }
+            if (next == NULL) { winner->value = tbox_string_view_from_cstr("unset"); break; }
+            *winner = *next;
+            if (!tbox_css_cascade_is_rollback(winner->value)) break;
+            boundary = *winner;
+        }
+    }
+}
+
 /* Shared "does a winner already exist for this property? does the candidate
  * win or tie against it?" bookkeeping -- used both by the sources scan below
  * and by the style="" inline step, so the decision logic lives in exactly
  * one place. `winners` holds tbox_css_resolved_declaration items, one per
  * distinct property seen so far. */
-static void tbox_css_cascade_offer(tbox_vector *winners, const tbox_css_resolved_declaration *candidate) {
-    /* The validators only know a few properties; asking each of them
-     * about every declaration was a fifth of a frame. */
-    if (tbox_style_declaration_checked(candidate->property) &&
-        (!tbox_style_opentype_declaration_valid(candidate->property, candidate->value) ||
-         !tbox_style_paint_declaration_valid(candidate->property, candidate->value) ||
-         !tbox_style_motion_declaration_valid(candidate->property, candidate->value) ||
-         !tbox_style_composition_declaration_valid(candidate->property, candidate->value) ||
-         !tbox_style_inline_declaration_valid(candidate->property, candidate->value) ||
-         !tbox_style_svg_declaration_valid(candidate->property, candidate->value)))
-        return;
+static void tbox_css_cascade_offer(tbox_vector *winners, tbox_vector *history, const tbox_css_resolved_declaration *candidate) {
+    if (!tbox_style_declaration_valid(candidate->property, candidate->value)) return;
+    *(tbox_css_resolved_declaration *)tbox_vector_push(history) = *candidate;
     tbox_css_resolved_declaration *existing = NULL;
     size_t winner_count                     = tbox_vector_length(winners);
     for (size_t w = 0; w < winner_count; w++) {
@@ -606,9 +607,12 @@ static tbox_css_computed_style tbox_css_cascade_resolve_impl(const tbox_css_casc
     }
 
     tbox_arena scratch = tbox_arena_create(0);
+    sources = tbox_css_cascade_prepare_layers(&scratch, sources, source_count, viewport_width, viewport_height, reduced_motion);
 
     tbox_vector winners;
     tbox_vector_init(&winners, &scratch, sizeof(tbox_css_resolved_declaration), 0);
+    tbox_vector history;
+    tbox_vector_init(&history, &scratch, sizeof(tbox_css_resolved_declaration), 0);
     size_t source_order = 0;
     if (pseudo == NULL && tbox_svg_is_element(node)) {
         for (size_t i = 0; i < node->element.attribute_count; i++) {
@@ -623,7 +627,7 @@ static tbox_css_computed_style tbox_css_cascade_resolve_impl(const tbox_css_casc
             candidate.value = value;
             candidate.presentation_attribute = true;
             candidate.source_order = source_order++;
-            tbox_css_cascade_offer(&winners, &candidate);
+            tbox_css_cascade_offer(&winners, &history, &candidate);
         }
     }
 
@@ -704,6 +708,7 @@ static tbox_css_computed_style tbox_css_cascade_resolve_impl(const tbox_css_casc
 
                 tbox_css_resolved_declaration candidate = {0};
                 candidate.ruleset     = ruleset;
+                candidate.layer_order = stylesheet->linked_layers != NULL ? stylesheet->linked_layers[ruleset->layer] : ruleset->layer;
                 candidate.selector    = best_selector;
                 candidate.origin      = origin;
                 candidate.property    = declaration->property;
@@ -712,7 +717,7 @@ static tbox_css_computed_style tbox_css_cascade_resolve_impl(const tbox_css_casc
                 candidate.scope_hops = best_hops;
                 candidate.source_order = source_order++;
 
-                tbox_css_cascade_offer(&winners, &candidate);
+                tbox_css_cascade_offer(&winners, &history, &candidate);
             }
         }
     }
@@ -757,13 +762,22 @@ static tbox_css_computed_style tbox_css_cascade_resolve_impl(const tbox_css_casc
                         candidate.specificity = (tbox_css_specificity){ 0, 0, 0 };
                         candidate.source_order = source_order++;
 
-                        tbox_css_cascade_offer(&winners, &candidate);
+                        tbox_css_cascade_offer(&winners, &history, &candidate);
                     }
                 }
             }
             tbox_css_stylesheet_destroy(inline_sheet);
         }
     }
+
+    bool retain_history = false;
+    for (size_t i = 0; i < history.length; i++) {
+        const tbox_css_resolved_declaration *d = tbox_vector_at_const(&history, i);
+        retain_history |= tbox_css_cascade_is_rollback(d->value);
+        for (size_t j = 0; !retain_history && j + 4 <= d->value.size; j++)
+            retain_history |= tbox_string_view_equal_ascii_ci(tbox_string_view_make(d->value.data + j, 4), tbox_string_view_from_cstr("var("));
+    }
+    if (retain_history) tbox_css_cascade_rollbacks(&winners, &history);
 
     /* Registered defaults must exist even on an element with no matching
      * rules, so inherits:false can stop the inherited variable chain. */
@@ -790,9 +804,11 @@ static tbox_css_computed_style tbox_css_cascade_resolve_impl(const tbox_css_casc
     }
 
     size_t count          = tbox_vector_length(&winners);
-    tbox_arena *out_arena = count > 0 ? malloc(sizeof(tbox_arena)) : NULL;
-    if (out_arena != NULL) {
-        *out_arena   = tbox_arena_create(0);
+    tbox_css_cascade_storage *storage = count > 0 ? malloc(sizeof(*storage)) : NULL;
+    if (storage != NULL) {
+        storage->arena = tbox_arena_create(0);
+        storage->history = (tbox_css_cascade_history){0};
+        tbox_arena *out_arena = &storage->arena;
         result.items = tbox_arena_alloc(out_arena, count * sizeof(tbox_css_resolved_declaration));
         for (size_t i = 0; i < count; i++) {
             result.items[i] = *(const tbox_css_resolved_declaration *)tbox_vector_at_const(&winners, i);
@@ -817,7 +833,18 @@ static tbox_css_computed_style tbox_css_cascade_resolve_impl(const tbox_css_casc
             result.items[i].value    = tbox_css_cascade_copy_view(out_arena, result.items[i].value);
         }
         result.count     = count;
-        result.reserved_ = out_arena;
+        if (retain_history) {
+            tbox_css_resolved_declaration *copies = tbox_arena_alloc(out_arena, history.length * sizeof(*copies));
+            for (size_t i = 0; copies != NULL && i < history.length; i++) {
+                copies[i] = *(const tbox_css_resolved_declaration *)tbox_vector_at_const(&history, i);
+                copies[i].property = tbox_css_cascade_copy_view(out_arena, copies[i].property);
+                copies[i].value = tbox_css_cascade_copy_view(out_arena, copies[i].value);
+                for (size_t j = 0; j < count; j++)
+                    if (tbox_string_view_equal(copies[i].property, result.items[j].property)) copies[i].registration = result.items[j].registration;
+            }
+            if (copies != NULL) storage->history = (tbox_css_cascade_history){copies, history.length};
+        }
+        result.reserved_ = storage;
         tbox_css_computed_style_index(&result);
     }
 
@@ -834,9 +861,9 @@ void tbox_css_computed_style_destroy(tbox_css_computed_style *style) {
     if (style == NULL || style->reserved_ == NULL) {
         return;
     }
-    tbox_arena *arena = style->reserved_;
-    tbox_arena_destroy(arena);
-    free(arena);
+    tbox_css_cascade_storage *storage = style->reserved_;
+    tbox_arena_destroy(&storage->arena);
+    free(storage);
     style->items     = NULL;
     style->count     = 0;
     style->reserved_ = NULL;

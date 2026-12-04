@@ -206,7 +206,7 @@ tbox_layout_box *tbox_layout_build_orthogonal(tbox_arena *arena, const tbox_html
         inner_forced.width     = width - margins > 0.0 ? width - margins : 0.0;
     }
     tbox_rect origin = { 0.0, 0.0, inner_container.width, inner_container.height };
-    tbox_layout_positioned_context inner_context = { origin, origin, NULL, NULL };
+    tbox_layout_positioned_context inner_context = { .nearest_ancestor = origin, .viewport = origin };
     tbox_layout_box *content = tbox_layout_build_element_sized(arena, node, frame_styles, fonts, images, inner_container, 0.0, inner_context, NULL, 0,
                                                                inner_forced.has_width || inner_forced.has_height ? &inner_forced : NULL);
     if (content == NULL)

@@ -12,6 +12,7 @@
 #include "base/tbox_string.h"
 #include "base/tbox_vector.h"
 #include "font/tbox_font_measure.h"
+#include "layout/tbox_layout_select.h"
 #include "render/tbox_render_internal.h"
 
 /* Pushes one FILL_RECT of `color` covering `rect` onto `items` -- shared by
@@ -567,6 +568,21 @@ static tbox_rect tbox_render_intersect(tbox_rect a, tbox_rect b) {
     return (tbox_rect){ x0, y0, x1 > x0 ? x1 - x0 : 0.0, y1 > y0 ? y1 - y0 : 0.0 };
 }
 
+/* Negative extents are private open axes, never infinite coordinates. */
+tbox_rect tbox_render_clip_intersection(tbox_rect a, tbox_rect b) {
+    tbox_rect result = tbox_render_intersect(a, b);
+    if (a.width < 0.0) { result.x = b.x; result.width = b.width; }
+    else if (b.width < 0.0) { result.x = a.x; result.width = a.width; }
+    if (a.height < 0.0) { result.y = b.y; result.height = b.height; }
+    else if (b.height < 0.0) { result.y = a.y; result.height = a.height; }
+    return result;
+}
+
+bool tbox_render_clip_contains(tbox_rect clip, double x, double y) {
+    return (clip.width < 0.0 || (x >= clip.x && x < clip.x + clip.width)) &&
+        (clip.height < 0.0 || (y >= clip.y && y < clip.y + clip.height));
+}
+
 /* Culling (docs/08-layout-e-pintura.md): a subtree under an overflow clip
  * whose paint lies wholly outside that clip emits nothing visible, since
  * every op it emits carries the clip. Its paint is bounded from the layout
@@ -575,7 +591,8 @@ static tbox_rect tbox_render_intersect(tbox_rect a, tbox_rect b) {
 
 /* Rectangles that overlap or touch: an op on the clip's edge is kept. */
 static bool tbox_render_rects_meet(tbox_rect a, tbox_rect b) {
-    return a.x <= b.x + b.width && b.x <= a.x + a.width && a.y <= b.y + b.height && b.y <= a.y + a.height;
+    return (b.width < 0.0 || (a.x <= b.x + b.width && b.x <= a.x + a.width)) &&
+        (b.height < 0.0 || (a.y <= b.y + b.height && b.y <= a.y + a.height));
 }
 
 static tbox_rect tbox_render_union(tbox_rect a, tbox_rect b) {
@@ -1000,9 +1017,13 @@ static bool tbox_render_clips(const tbox_layout_box *box) {
     return box->style != NULL && (box->style->overflow_y != TBOX_STYLE_OVERFLOW_Y_VISIBLE || box->style->overflow_x != TBOX_STYLE_OVERFLOW_Y_VISIBLE);
 }
 
-static tbox_rect tbox_render_overflow_clip(const tbox_layout_box *box) {
+tbox_rect tbox_render_overflow_clip(const tbox_layout_box *box) {
     tbox_rect clip = box->padding_box;
     clip.width = clip.width > box->scrollbar_gutter ? clip.width - box->scrollbar_gutter : 0.0;
+    if (box->style != NULL && box->style->overflow_x == TBOX_STYLE_OVERFLOW_Y_VISIBLE &&
+        (box->style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE || box->style->overflow_y == TBOX_STYLE_OVERFLOW_Y_CLIP)) { clip.x = 0.0; clip.width = -1.0; }
+    if (box->style != NULL && box->style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE &&
+        (box->style->overflow_x == TBOX_STYLE_OVERFLOW_Y_VISIBLE || box->style->overflow_x == TBOX_STYLE_OVERFLOW_Y_CLIP)) { clip.y = 0.0; clip.height = -1.0; }
     return clip;
 }
 
@@ -1028,7 +1049,7 @@ static void tbox_render_collect_layers(const tbox_layout_box *first, bool has_cl
         tbox_rect child_clip = clip;
         if (tbox_render_clips(box)) {
             tbox_rect scrollport = tbox_render_overflow_clip(box);
-            child_clip     = child_has_clip ? tbox_render_intersect(child_clip, scrollport) : scrollport;
+            child_clip     = child_has_clip ? tbox_render_clip_intersection(child_clip, scrollport) : scrollport;
             child_has_clip = true;
         }
         tbox_render_collect_layers(box->first_child, child_has_clip, child_clip, layers);
@@ -1074,7 +1095,7 @@ static void tbox_render_order_box(const tbox_layout_box *box, bool has_clip, tbo
     tbox_rect child_clip = clip;
     if (tbox_render_clips(box)) {
         tbox_rect scrollport = tbox_render_overflow_clip(box);
-        child_clip     = child_has_clip ? tbox_render_intersect(child_clip, scrollport) : scrollport;
+        child_clip     = child_has_clip ? tbox_render_clip_intersection(child_clip, scrollport) : scrollport;
         child_has_clip = true;
     }
     tbox_vector layers;
@@ -1299,7 +1320,7 @@ static void tbox_render_apply_clip_path(tbox_vector *items, size_t start, size_t
         if (!op->has_rounded_clip) {
             tbox_render_set_rounded_clip(op, shape, h, v);
         } else {
-            op->clip     = op->has_clip ? tbox_render_intersect(op->clip, shape) : shape;
+            op->clip     = op->has_clip ? tbox_render_clip_intersection(op->clip, shape) : shape;
             op->has_clip = true;
         }
     }
@@ -1850,7 +1871,7 @@ static void tbox_render_box(const tbox_layout_box *box, tbox_vector *items, bool
     tbox_rect child_clip = clip;
     if (tbox_render_clips(box)) {
         tbox_rect scrollport = tbox_render_overflow_clip(box);
-        child_clip     = child_has_clip ? tbox_render_intersect(child_clip, scrollport) : scrollport;
+        child_clip     = child_has_clip ? tbox_render_clip_intersection(child_clip, scrollport) : scrollport;
         child_has_clip = true;
     }
     /* Column rules sit above the container background, below its content. */
@@ -2061,11 +2082,7 @@ static void tbox_render_box(const tbox_layout_box *box, tbox_vector *items, bool
             op->has_clip = true;
         if (op->has_clip) {
             op->clip = box->content_box;
-            if (is_select) {
-                op->clip.width -= 18.0;
-                if (op->clip.width < 0.0)
-                    op->clip.width = 0.0;
-            }
+            if (is_select) op->clip = tbox_layout_select_text_rect(box);
         }
 
         /* text-shadow: copies of the finished TEXT_RUN, offset and in
@@ -2124,7 +2141,7 @@ static void tbox_render_box(const tbox_layout_box *box, tbox_vector *items, bool
         for (size_t i = text_start; i < items->length; i++) {
             tbox_paint_op *op = (tbox_paint_op *)tbox_vector_at(items, i);
             tbox_rect scrollport = tbox_render_overflow_clip(box);
-            op->clip          = op->has_clip ? tbox_render_intersect(op->clip, scrollport) : scrollport;
+            op->clip          = op->has_clip ? tbox_render_clip_intersection(op->clip, scrollport) : scrollport;
             op->has_clip      = true;
         }
     }
@@ -2132,7 +2149,7 @@ static void tbox_render_box(const tbox_layout_box *box, tbox_vector *items, bool
     for (size_t i = own_start; i < items->length; i++) {
         tbox_paint_op *op = (tbox_paint_op *)tbox_vector_at(items, i);
         if (has_clip) {
-            op->clip     = op->has_clip ? tbox_render_intersect(op->clip, clip) : clip;
+            op->clip     = op->has_clip ? tbox_render_clip_intersection(op->clip, clip) : clip;
             op->has_clip = true;
         }
     }
@@ -2257,6 +2274,23 @@ static void tbox_render_box(const tbox_layout_box *box, tbox_vector *items, bool
     }
 }
 
+void tbox_render_finalize_clip(tbox_paint_op *op) {
+    op->clip_axis = TBOX_PAINT_CLIP_BOTH;
+    if (!op->has_clip)
+        return;
+    bool open_x = op->clip.width < 0.0, open_y = op->clip.height < 0.0;
+    if (open_x && open_y)
+        op->has_clip = false;
+    else if (open_x)
+        op->clip_axis = TBOX_PAINT_CLIP_Y;
+    else if (open_y)
+        op->clip_axis = TBOX_PAINT_CLIP_X;
+    if (open_x)
+        op->clip.x = op->clip.width = 0.0;
+    if (open_y)
+        op->clip.y = op->clip.height = 0.0;
+}
+
 tbox_display_list tbox_render_build_display_list_in_viewport(tbox_arena *arena, const tbox_layout_box *root, double viewport_width, double viewport_height) {
     /* The ops grow in a scratch arena, with the other per-call vectors
      * (stacking layers), and are copied into `arena` at their exact count:
@@ -2271,6 +2305,9 @@ tbox_display_list tbox_render_build_display_list_in_viewport(tbox_arena *arena, 
      * normal tree) paint in order after it. */
     for (const tbox_layout_box *box = root; box != NULL; box = box->next_sibling)
         tbox_render_box(box, &items, false, (tbox_rect){ 0 }, arena, (tbox_rect){ 0.0, 0.0, viewport_width, viewport_height });
+
+    for (size_t i = 0; i < items.length; i++)
+        tbox_render_finalize_clip(tbox_vector_at(&items, i));
 
     tbox_display_list list = { NULL, 0 };
     if (items.length > 0) {

@@ -80,6 +80,14 @@
       padding: 6px;
       background: #fde68a;
     }
+    .axis-row { display:flex; gap:18px; margin-top:24px; }
+    .axis-stage { position:relative; width:210px; height:100px; border:1px solid #5c7cfa; background:#dfe7ef; }
+    .axis-center { position:absolute; inset:10px; width:80px; height:30px; margin:auto; background:#238653; }
+    .axis-rtl { direction:rtl; }
+    .axis-rtl .axis-center { direction:ltr; width:220px; height:18px; }
+    .axis-bottom { position:absolute; left:10px; bottom:10px; width:120px; padding:4px; border:1px solid #175637; background:#238653; }
+    .axis-bottom div { height:26px; }
+    .axis-label { margin:0 0 6px; font-size:13px; }
   </style>
 </head>
 
@@ -120,6 +128,11 @@
     </div>
     <p class="relative">relative: left 20px, top 8px</p>
   </div>
+  </div>
+  <div class="axis-row">
+    <div><p class="axis-label">Auto margins on both axes</p><div class="axis-stage"><div class="axis-center"></div></div></div>
+    <div><p class="axis-label">Negative free space, RTL</p><div class="axis-stage axis-rtl"><div class="axis-center"></div></div></div>
+    <div><p class="axis-label">Bottom with content height</p><div class="axis-stage"><div class="axis-bottom"><div></div></div></div></div>
   </div>
 </body>
 

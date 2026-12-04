@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Independent overflow axes</title>
+<style>
+body { margin:24px; font:16px/20px sans-serif; }
+h1 { margin:0 0 20px; font-size:24px; line-height:28px; }
+.grid { display:grid; grid-template-columns:346px 346px; gap:24px; }
+.sample { height:130px; }
+.label { margin:0 0 8px; }
+.port { width:220px; height:40px; border:1px solid #789; scrollbar-width:none; }
+.content { width:300px; height:70px; background:#c4e1d0; }
+.x { overflow:clip visible; }
+.y { overflow:visible clip; }
+.both { overflow:clip; }
+.mixed { overflow:clip auto; }
+.outer { height:80px; overflow:clip visible; }
+.inner { width:300px; height:40px; overflow:visible clip; }
+.inner .content { width:400px; height:90px; }
+</style>
+</head>
+<body>
+<h1>Independent overflow axes</h1>
+<div class="grid">
+<div class="sample"><p class="label">Clip x, visible y</p><div class="port x"><div class="content"></div></div></div>
+<div class="sample"><p class="label">Visible x, clip y</p><div class="port y"><div class="content"></div></div></div>
+<div class="sample"><p class="label">Clip on both axes</p><div class="port both"><div class="content"></div></div></div>
+<div class="sample"><p class="label">Clip / auto computes to hidden / auto</p><div class="port mixed"><div class="content"></div></div></div>
+<div class="sample"><p class="label">Nested clips intersect their axes</p><div class="port outer"><div class="inner"><div class="content"></div></div></div></div>
+</div>
+</body>
+</html>

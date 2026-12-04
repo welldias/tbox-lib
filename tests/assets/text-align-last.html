@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang=en><head><meta charset=utf-8><style>
+body { margin:16px; background:white; font:14px sans-serif; color:#1e293b }
+.row { display:flex; align-items:center; margin-bottom:14px }
+label { width:250px }
+p { width:390px; margin:0; padding:4px 8px; background:#e2e8f0; font:20px/26px sans-serif; text-align:center }
+.rtl { direction:rtl }
+.start { text-align-last:start }
+.end { text-align-last:end }
+.auto { unicode-bidi:plaintext }
+</style></head><body>
+<div class=row><label>LTR: last start</label><p class=start>אבג abc<br>Short last line</p></div>
+<div class=row><label>RTL: last start</label><p class="rtl start">אבג abc<br>Short last line</p></div>
+<div class=row><label>LTR: last end</label><p class=end>אבג abc<br>Short last line</p></div>
+<div class=row><label>RTL: last end</label><p class="rtl end">אבג abc<br>Short last line</p></div>
+<div class=row><label>Plaintext: last start</label><p class="rtl auto start">אבג abc<br>Short last line</p></div>
+<div class=row><label>Plaintext: last end</label><p class="rtl auto end">אבג abc<br>Short last line</p></div>
+<div class=row><label>Explicit physical right</label><p class="rtl auto" style="text-align-last:right">אבג abc<br>Short last line</p></div>
+</body></html>

@@ -1,6 +1,7 @@
 #include "tbox_html_tokenizer.h"
 
 #include "base/tbox_string.h"
+#include "tbox_html_doctype.h"
 
 static bool tbox_html_is_ascii_alpha(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
@@ -16,6 +17,7 @@ void tbox_html_tokenizer_init(tbox_html_tokenizer *tokenizer, const char *input,
     tokenizer->position              = 0;
     tokenizer->in_raw_text           = false;
     tokenizer->raw_text_end_tag_name = tbox_string_view_make(NULL, 0);
+    tokenizer->arena                 = arena;
     tbox_vector_init(&tokenizer->pending_attributes, arena, sizeof(tbox_html_token_attribute), 0);
 }
 
@@ -25,11 +27,7 @@ void tbox_html_tokenizer_enter_raw_text(tbox_html_tokenizer *tokenizer, tbox_str
 }
 
 static void tbox_html_token_init_simple(tbox_html_token *out, tbox_html_token_type type, tbox_string_view text) {
-    out->type            = type;
-    out->text            = text;
-    out->attributes      = NULL;
-    out->attribute_count = 0;
-    out->self_closing    = false;
+    *out = (tbox_html_token){ .type = type, .text = text };
 }
 
 static bool tbox_html_tokenizer_scan_text(tbox_html_tokenizer *t, tbox_html_token *out) {
@@ -42,7 +40,7 @@ static bool tbox_html_tokenizer_scan_text(tbox_html_tokenizer *t, tbox_html_toke
 }
 
 /* Returns true if a raw-text closing sequence "</raw_text_end_tag_name"
- * (case-insensitive, followed by '>', '/', whitespace or end-of-input)
+ * (case-insensitive, followed by '>', '/' or whitespace)
  * starts at t->input[idx]. */
 static bool tbox_html_raw_text_close_at(const tbox_html_tokenizer *t, size_t idx, size_t *out_open_angle) {
     if (idx + 1 >= t->length || t->input[idx] != '<' || t->input[idx + 1] != '/') {
@@ -61,7 +59,8 @@ static bool tbox_html_raw_text_close_at(const tbox_html_tokenizer *t, size_t idx
     }
 
     size_t after = name_start + name_len;
-    if (after < t->length) {
+    if (after >= t->length) return false;
+    {
         char delimiter = t->input[after];
         if (!(delimiter == '>' || delimiter == '/' || tbox_ascii_is_space(delimiter))) {
             return false;
@@ -74,16 +73,83 @@ static bool tbox_html_raw_text_close_at(const tbox_html_tokenizer *t, size_t idx
 
 static bool tbox_html_tokenizer_next_impl(tbox_html_tokenizer *t, tbox_html_token *out);
 
+/* The tokenizer emits one contiguous text token, so intermediate script
+ * states live on this stack, rather than surviving a call to next(). The
+ * name states are folded into bounded lookahead over ASCII letters. */
+static size_t tbox_html_tokenizer_script_end(const tbox_html_tokenizer *t) {
+    enum { DATA, ESCAPED, ESCAPED_DASH, ESCAPED_DASH_DASH,
+           DOUBLE, DOUBLE_DASH, DOUBLE_DASH_DASH } state = DATA;
+    size_t i = t->position;
+    while (i < t->length) {
+        char c = t->input[i];
+        bool doubled = state == DOUBLE || state == DOUBLE_DASH || state == DOUBLE_DASH_DASH;
+        if (c == '<') {
+            size_t close;
+            if (!doubled && tbox_html_raw_text_close_at(t, i, &close)) return close;
+            if (state == DATA) {
+                if (i + 3 < t->length && t->input[i + 1] == '!' &&
+                    t->input[i + 2] == '-' && t->input[i + 3] == '-') {
+                    state = ESCAPED_DASH_DASH;
+                    i += 4;
+                    continue;
+                }
+            } else {
+                state = doubled ? DOUBLE : ESCAPED;
+                size_t start = i + 1;
+                if (doubled && start < t->length && t->input[start] == '/') start++;
+                else if (doubled) { i++; continue; }
+                size_t end = start;
+                while (end < t->length && tbox_html_is_ascii_alpha(t->input[end])) end++;
+                if (end > start && end < t->length && tbox_html_is_tag_name_end(t->input[end])) {
+                    bool script = tbox_string_view_equal_ascii_ci(tbox_string_view_make(t->input + start, end - start),
+                                                                 tbox_string_view_from_cstr("script"));
+                    state = script ? (doubled ? ESCAPED : DOUBLE) : (doubled ? DOUBLE : ESCAPED);
+                    i = end + 1;
+                    continue;
+                }
+                /* Reconsume the first non-letter in the base escaped state. */
+                if (end > start) { i = end; continue; }
+            }
+        } else if (state != DATA) {
+            if (c == '-') {
+                if (state == ESCAPED) state = ESCAPED_DASH;
+                else if (state == ESCAPED_DASH) state = ESCAPED_DASH_DASH;
+                else if (state == DOUBLE) state = DOUBLE_DASH;
+                else if (state == DOUBLE_DASH) state = DOUBLE_DASH_DASH;
+            } else if (c == '>' && (state == ESCAPED_DASH_DASH || state == DOUBLE_DASH_DASH)) state = DATA;
+            else state = doubled ? DOUBLE : ESCAPED;
+        }
+        i++;
+    }
+    return t->length;
+}
+
+tbox_string_view tbox_html_tokenizer_replace_nulls(const tbox_html_tokenizer *t, size_t start, size_t end) {
+    size_t first = start;
+    while (first < end && t->input[first] != '\0') first++;
+    if (first == end) return tbox_string_view_make(t->input + start, end - start);
+    tbox_string_builder text;
+    tbox_string_builder_init(&text, t->arena, end - start);
+    tbox_string_builder_append_view(&text, tbox_string_view_make(t->input + start, first - start));
+    for (size_t i = first; i < end; i++) {
+        if (t->input[i] == '\0') tbox_string_builder_append_view(&text, tbox_string_view_from_cstr("\xEF\xBF\xBD"));
+        else tbox_string_builder_append_byte(&text, t->input[i]);
+    }
+    return tbox_string_builder_finish(&text);
+}
+
 static bool tbox_html_tokenizer_scan_raw_text(tbox_html_tokenizer *t, tbox_html_token *out) {
     size_t content_start = t->position;
     size_t i             = content_start;
+    bool script = tbox_string_view_equal_ascii_ci(t->raw_text_end_tag_name, tbox_string_view_from_cstr("script"));
+    if (script) i = tbox_html_tokenizer_script_end(t);
 
     while (i < t->length) {
         size_t close_angle;
         if (t->input[i] == '<' && tbox_html_raw_text_close_at(t, i, &close_angle)) {
             t->in_raw_text = false;
             if (close_angle > content_start) {
-                tbox_html_token_init_simple(out, TBOX_HTML_TOKEN_TEXT, tbox_string_view_make(t->input + content_start, close_angle - content_start));
+                tbox_html_token_init_simple(out, TBOX_HTML_TOKEN_TEXT, tbox_html_tokenizer_replace_nulls(t, content_start, close_angle));
                 t->position = close_angle;
                 return true;
             }
@@ -96,7 +162,7 @@ static bool tbox_html_tokenizer_scan_raw_text(tbox_html_tokenizer *t, tbox_html_
     t->position    = t->length;
     t->in_raw_text = false;
     if (t->length > content_start) {
-        tbox_html_token_init_simple(out, TBOX_HTML_TOKEN_TEXT, tbox_string_view_make(t->input + content_start, t->length - content_start));
+        tbox_html_token_init_simple(out, TBOX_HTML_TOKEN_TEXT, tbox_html_tokenizer_replace_nulls(t, content_start, t->length));
         return true;
     }
     tbox_html_token_init_simple(out, TBOX_HTML_TOKEN_EOF, tbox_string_view_make(NULL, 0));
@@ -132,20 +198,7 @@ static bool tbox_html_tokenizer_scan_declaration(tbox_html_tokenizer *t, tbox_ht
     }
 
     if (pos + 7 <= t->length && tbox_string_view_equal_ascii_ci(tbox_string_view_make(t->input + pos, 7), tbox_string_view_make("DOCTYPE", 7))) {
-        pos += 7;
-        while (pos < t->length && tbox_ascii_is_space(t->input[pos])) {
-            pos++;
-        }
-        size_t name_start = pos;
-        while (pos < t->length && !tbox_ascii_is_space(t->input[pos]) && t->input[pos] != '>') {
-            pos++;
-        }
-        tbox_string_view name = tbox_string_view_make(t->input + name_start, pos - name_start);
-        while (pos < t->length && t->input[pos] != '>') {
-            pos++;
-        }
-        tbox_html_token_init_simple(out, TBOX_HTML_TOKEN_DOCTYPE, name);
-        t->position = pos < t->length ? pos + 1 : pos;
+        tbox_html_tokenizer_doctype(t, out, pos + 7);
         return true;
     }
 
@@ -159,24 +212,6 @@ static bool tbox_html_tokenizer_scan_declaration(tbox_html_tokenizer *t, tbox_ht
     return true;
 }
 
-static bool tbox_html_tokenizer_scan_end_tag(tbox_html_tokenizer *t, tbox_html_token *out, size_t pos) {
-    size_t name_start = pos;
-    size_t name_end   = pos;
-    while (name_end < t->length && !tbox_html_is_tag_name_end(t->input[name_end])) {
-        name_end++;
-    }
-    tbox_string_view name = tbox_string_view_make(t->input + name_start, name_end - name_start);
-
-    size_t close = name_end;
-    while (close < t->length && t->input[close] != '>') {
-        close++;
-    }
-
-    tbox_html_token_init_simple(out, TBOX_HTML_TOKEN_END_TAG, name);
-    t->position = close < t->length ? close + 1 : close;
-    return true;
-}
-
 static bool tbox_html_tokenizer_scan_start_tag(tbox_html_tokenizer *t, tbox_html_token *out, size_t pos) {
     size_t name_start = pos;
     while (pos < t->length && !tbox_html_is_tag_name_end(t->input[pos])) {
@@ -186,6 +221,7 @@ static bool tbox_html_tokenizer_scan_start_tag(tbox_html_tokenizer *t, tbox_html
 
     t->pending_attributes.length = 0;
     bool self_closing            = false;
+    bool closed                  = false;
 
     for (;;) {
         while (pos < t->length && tbox_ascii_is_space(t->input[pos])) {
@@ -198,15 +234,18 @@ static bool tbox_html_tokenizer_scan_start_tag(tbox_html_tokenizer *t, tbox_html
         char c = t->input[pos];
         if (c == '>') {
             pos++;
+            closed = true;
             break;
         }
         if (c == '/') {
             pos++;
             if (pos < t->length && t->input[pos] == '>') {
                 self_closing = true;
+                closed = true;
                 pos++;
+                break;
             }
-            break;
+            continue;
         }
 
         size_t attr_name_start = pos;
@@ -259,11 +298,22 @@ static bool tbox_html_tokenizer_scan_start_tag(tbox_html_tokenizer *t, tbox_html
     }
 
     t->position          = pos;
-    out->type            = TBOX_HTML_TOKEN_START_TAG;
-    out->text            = tag_name;
+    if (!closed) {
+        tbox_html_token_init_simple(out, TBOX_HTML_TOKEN_EOF, tbox_string_view_make(NULL, 0));
+        return true;
+    }
+    tbox_html_token_init_simple(out, TBOX_HTML_TOKEN_START_TAG, tag_name);
     out->attributes      = (const tbox_html_token_attribute *)t->pending_attributes.data;
     out->attribute_count = t->pending_attributes.length;
     out->self_closing    = self_closing;
+    return true;
+}
+
+static bool tbox_html_tokenizer_scan_end_tag(tbox_html_tokenizer *t, tbox_html_token *out, size_t pos) {
+    /* End tags use the same name/attribute states, including quoted '>'
+     * and dropping the unfinished token at EOF; attributes are discarded. */
+    tbox_html_tokenizer_scan_start_tag(t, out, pos);
+    if (out->type != TBOX_HTML_TOKEN_EOF) tbox_html_token_init_simple(out, TBOX_HTML_TOKEN_END_TAG, out->text);
     return true;
 }
 

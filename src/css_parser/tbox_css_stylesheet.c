@@ -34,6 +34,15 @@ tbox_css_stylesheet *tbox_css_stylesheet_create_empty(void) {
     stylesheet->keyframes_count = 0;
     stylesheet->properties = NULL;
     stylesheet->counter_styles = NULL;
+    stylesheet->layers = NULL;
+    stylesheet->layer_count = 0;
+    stylesheet->layer_events = NULL;
+    stylesheet->layer_event_count = 0;
+    stylesheet->conditional_layers = false;
+    stylesheet->linked_layers = NULL;
+    stylesheet->layer_width = 0;
+    stylesheet->layer_height = 0;
+    stylesheet->layer_reduced_motion = false;
 
     return stylesheet;
 }
@@ -54,6 +63,13 @@ tbox_css_stylesheet *tbox_css_parse(const char *input, size_t length) {
     stylesheet->font_palette_count = parser.palettes_out_count;
     stylesheet->properties = parser.properties;
     stylesheet->counter_styles = parser.counter_styles;
+    stylesheet->layers = parser.layers_out;
+    stylesheet->layer_count = parser.layers_out_count;
+    stylesheet->layer_events = parser.layer_events_out;
+    stylesheet->layer_event_count = parser.layer_events_out_count;
+    for (size_t i = 0; i < stylesheet->layer_event_count && !stylesheet->conditional_layers; i++)
+        for (const tbox_css_media_condition *m = stylesheet->layer_events[i].media; m != NULL; m = m->parent)
+            stylesheet->conditional_layers |= !m->container;
     stylesheet->keyframes       = parser.keyframes_out;
     stylesheet->keyframes_count = parser.keyframes_out_count;
     if (!tbox_css_stylesheet_index_rules(stylesheet)) {
@@ -192,8 +208,7 @@ static size_t tbox_css_rule_index_hash(tbox_css_simple_selector_kind kind, tbox_
     uint64_t hash = 14695981039346656037ull ^ (uint64_t)kind;
     for (size_t i = 0; i < name.size; i++) {
         unsigned char c = (unsigned char)name.data[i];
-        if (kind == TBOX_CSS_SIMPLE_SELECTOR_TYPE)
-            c = (unsigned char)tbox_ascii_to_lower((char)c);
+        c = (unsigned char)tbox_ascii_to_lower((char)c);
         hash ^= c;
         hash *= 1099511628211ull;
     }
@@ -201,7 +216,9 @@ static size_t tbox_css_rule_index_hash(tbox_css_simple_selector_kind kind, tbox_
 }
 
 static bool tbox_css_rule_bucket_is(const tbox_css_rule_bucket *bucket, tbox_css_simple_selector_kind kind, tbox_string_view name) {
-    return bucket->kind == kind && (kind == TBOX_CSS_SIMPLE_SELECTOR_TYPE ? tbox_string_view_equal_ascii_ci(bucket->name, name) : tbox_string_view_equal(bucket->name, name));
+    /* ID/class may match without ASCII case in quirks documents. Broader
+     * buckets also serve standards mode; the matcher keeps exact semantics. */
+    return bucket->kind == kind && tbox_string_view_equal_ascii_ci(bucket->name, name);
 }
 
 static tbox_css_rule_bucket *tbox_css_rule_index_slot(const tbox_css_rule_index *index, tbox_css_simple_selector_kind kind, tbox_string_view name) {

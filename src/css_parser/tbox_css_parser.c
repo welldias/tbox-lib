@@ -43,12 +43,25 @@ void tbox_css_parser_init(tbox_css_parser *parser, const char *input, size_t len
     tbox_css_tokenizer_init(&parser->tokenizer, input, length);
     parser->arena  = arena;
     parser->layers = NULL;
+    parser->layers_out = NULL;
+    parser->layers_out_count = 0;
+    parser->layer_events = NULL;
+    parser->layer_events_out = NULL;
+    parser->layer_events_out_count = 0;
     parser->palettes = NULL;
     parser->palettes_out = NULL;
     parser->palettes_out_count = 0;
     parser->scope = NULL;
     parser->properties = NULL;
     parser->counter_styles = NULL;
+    parser->selector_depth = 0;
+    parser->selector_argument = false;
+    parser->inside_has = false;
+    parser->nesting = NULL;
+    parser->declaration_parent = NULL;
+    parser->relative_style = false;
+    parser->relative_scope = false;
+    parser->rule_depth = 0;
     parser->keyframes           = NULL;
     parser->keyframes_out       = NULL;
     parser->keyframes_out_count = 0;
@@ -200,6 +213,10 @@ static void tbox_css_parser_recover_ruleset(tbox_css_parser *parser) {
             tbox_css_parser_skip_block(parser);
             return;
         }
+        if (parser->declaration_parent != NULL && depth == 0 && (type == TBOX_CSS_TOKEN_SEMICOLON || type == TBOX_CSS_TOKEN_RBRACE)) {
+            if (type == TBOX_CSS_TOKEN_SEMICOLON) tbox_css_parser_advance(parser);
+            return;
+        }
         if (tbox_css_token_opens_nested(type)) {
             depth++;
         } else if (tbox_css_token_closes_nested(type) && depth > 0) {
@@ -220,6 +237,10 @@ static tbox_css_simple_selector *tbox_css_parser_push_simple_selector(tbox_vecto
     item->attribute_case_sensitive = false;
     item->pseudo_argument          = tbox_string_view_make(NULL, 0);
     item->negated_selector         = NULL;
+    item->argument_selectors       = NULL;
+    item->argument_selector_count  = 0;
+    item->functional               = false;
+    item->nesting                  = NULL;
     return item;
 }
 
@@ -298,6 +319,77 @@ static bool tbox_css_parser_parse_attribute_qualifier(tbox_css_parser *parser, t
     return true;
 }
 
+static bool tbox_css_parser_parse_selector(tbox_css_parser *parser, tbox_css_selector *out_selector);
+
+static bool tbox_css_parser_argument_branch(tbox_css_parser *parser, size_t start, size_t end,
+    bool relative, tbox_css_selector *selector) {
+    tbox_css_parser nested;
+    tbox_css_parser_init(&nested, parser->tokenizer.input + start, end - start, parser->arena);
+    nested.selector_depth = parser->selector_depth + 1;
+    nested.selector_argument = true;
+    nested.inside_has = parser->inside_has || relative;
+    nested.nesting = parser->nesting;
+    tbox_css_parser_skip_s(&nested);
+    tbox_css_combinator leading = TBOX_CSS_COMBINATOR_DESCENDANT;
+    if (relative) {
+        if (nested.current.type == TBOX_CSS_TOKEN_GT) leading = TBOX_CSS_COMBINATOR_CHILD;
+        else if (nested.current.type == TBOX_CSS_TOKEN_PLUS) leading = TBOX_CSS_COMBINATOR_ADJACENT_SIBLING;
+        else if (nested.current.type == TBOX_CSS_TOKEN_TILDE) leading = TBOX_CSS_COMBINATOR_GENERAL_SIBLING;
+        else leading = TBOX_CSS_COMBINATOR_NONE;
+        if (leading != TBOX_CSS_COMBINATOR_NONE) {
+            tbox_css_parser_advance(&nested);
+            tbox_css_parser_skip_s(&nested);
+        } else leading = TBOX_CSS_COMBINATOR_DESCENDANT;
+    }
+    if (!tbox_css_parser_parse_selector(&nested, selector) || nested.current.type != TBOX_CSS_TOKEN_EOF) return false;
+    if (relative) selector->simple_selectors[0].combinator_before = leading;
+    return true;
+}
+
+/* Split component values, not source characters: commas/parentheses inside
+ * functions, attributes and strings belong to that branch. Failed branches
+ * consume their entire component-value span before forgiving recovery. */
+static bool tbox_css_parser_selector_arguments(tbox_css_parser *parser, tbox_css_simple_selector *item,
+    size_t argument_start, bool forgiving, bool relative) {
+    if (parser->selector_depth >= 64 || (relative && parser->inside_has)) return false;
+    tbox_vector selectors;
+    tbox_vector_init(&selectors, parser->arena, sizeof(tbox_css_selector), 0);
+    tbox_css_token_type closers[64];
+    size_t depth = 0, start = argument_start;
+    bool valid = true;
+    for (;;) {
+        tbox_css_token_type type = parser->current.type;
+        if (type == TBOX_CSS_TOKEN_EOF) return false;
+        if (depth == 0 && (type == TBOX_CSS_TOKEN_COMMA || type == TBOX_CSS_TOKEN_RPAREN)) {
+            tbox_css_selector selector;
+            if (tbox_css_parser_argument_branch(parser, start, parser->current.offset, relative, &selector))
+                *(tbox_css_selector *)tbox_vector_push(&selectors) = selector;
+            else if (!forgiving) valid = false;
+            if (type == TBOX_CSS_TOKEN_RPAREN) {
+                item->pseudo_argument = tbox_css_parser_copy(parser, tbox_string_view_make(parser->tokenizer.input + argument_start, parser->current.offset - argument_start));
+                tbox_css_parser_advance(parser);
+                break;
+            }
+            start = parser->current.offset + 1;
+        } else if (type == TBOX_CSS_TOKEN_FUNCTION || type == TBOX_CSS_TOKEN_LPAREN || type == TBOX_CSS_TOKEN_LBRACKET || type == TBOX_CSS_TOKEN_LBRACE) {
+            if (depth == sizeof(closers) / sizeof(closers[0])) return false;
+            closers[depth++] = type == TBOX_CSS_TOKEN_LBRACKET ? TBOX_CSS_TOKEN_RBRACKET :
+                               type == TBOX_CSS_TOKEN_LBRACE ? TBOX_CSS_TOKEN_RBRACE : TBOX_CSS_TOKEN_RPAREN;
+        } else if (depth > 0 && type == closers[depth - 1]) depth--;
+        tbox_css_parser_advance(parser);
+    }
+    item->argument_selectors = selectors.data;
+    item->argument_selector_count = selectors.length;
+    item->functional = true;
+    /* Preserve source compatibility for consumers inspecting the old
+     * single-simple-selector form. Matching/specificity prefer the list. */
+    if (tbox_string_view_equal_cstr(item->name, "not") && selectors.length == 1) {
+        const tbox_css_selector *selector = selectors.data;
+        if (selector->simple_selector_count == 1) item->negated_selector = selector->simple_selectors;
+    }
+    return valid;
+}
+
 /* pseudo: ':' IDENT | ':' FUNCTION S* IDENT? S* ')', plus an+b arguments
  * for the four nth-* structural selectors. */
 static bool tbox_css_parser_parse_pseudo_qualifier(tbox_css_parser *parser, tbox_vector *out, tbox_css_combinator combinator) {
@@ -351,6 +443,10 @@ static bool tbox_css_parser_parse_pseudo_qualifier(tbox_css_parser *parser, tbox
     if (parser->current.type == TBOX_CSS_TOKEN_IDENT) {
         tbox_string_view name = tbox_string_copy_lower_ascii(parser->arena, parser->current.text);
         tbox_css_parser_advance(parser);
+        static const char *const require_function[] = { "is", "where", "not", "has", "lang", "nth-child",
+            "nth-last-child", "nth-of-type", "nth-last-of-type" };
+        for (size_t i = 0; i < sizeof(require_function) / sizeof(require_function[0]); i++)
+            if (tbox_string_view_equal_cstr(name, require_function[i])) return false;
         /* CSS2's one-colon :before/:after/:first-line/:first-letter are the
          * same pseudo-elements as their "::" forms. */
         static const char *const legacy[] = { "before", "after", "first-line", "first-letter" };
@@ -372,54 +468,41 @@ static bool tbox_css_parser_parse_pseudo_qualifier(tbox_css_parser *parser, tbox
         tbox_string_view name = tbox_string_copy_lower_ascii(parser->arena, parser->current.text);
         size_t argument_start = parser->current.offset + parser->current.text.size + 1;
         tbox_css_parser_advance(parser);
-        if (tbox_string_view_equal_cstr(name, "not")) {
-            tbox_vector nested;
-            tbox_vector_init(&nested, parser->arena, sizeof(tbox_css_simple_selector), 1);
-            tbox_css_parser_skip_s(parser);
-            if (parser->current.type == TBOX_CSS_TOKEN_IDENT) {
-                tbox_string_view type = tbox_string_copy_lower_ascii(parser->arena, parser->current.text);
-                tbox_css_parser_advance(parser);
-                tbox_css_parser_push_simple_selector(&nested, TBOX_CSS_SIMPLE_SELECTOR_TYPE, TBOX_CSS_COMBINATOR_NONE, type);
-            } else if (parser->current.type == TBOX_CSS_TOKEN_STAR) {
-                tbox_css_parser_advance(parser);
-                tbox_css_parser_push_simple_selector(&nested, TBOX_CSS_SIMPLE_SELECTOR_UNIVERSAL, TBOX_CSS_COMBINATOR_NONE, tbox_string_view_make(NULL, 0));
-            } else if (parser->current.type == TBOX_CSS_TOKEN_HASH) {
-                tbox_string_view id = tbox_css_parser_copy(parser, parser->current.text);
-                tbox_css_parser_advance(parser);
-                tbox_css_parser_push_simple_selector(&nested, TBOX_CSS_SIMPLE_SELECTOR_ID, TBOX_CSS_COMBINATOR_NONE, id);
-            } else if (parser->current.type == TBOX_CSS_TOKEN_DOT) {
-                tbox_css_parser_advance(parser);
-                if (parser->current.type != TBOX_CSS_TOKEN_IDENT) return false;
-                tbox_string_view class_name = tbox_css_parser_copy(parser, parser->current.text);
-                tbox_css_parser_advance(parser);
-                tbox_css_parser_push_simple_selector(&nested, TBOX_CSS_SIMPLE_SELECTOR_CLASS, TBOX_CSS_COMBINATOR_NONE, class_name);
-            } else if (parser->current.type == TBOX_CSS_TOKEN_LBRACKET) {
-                if (!tbox_css_parser_parse_attribute_qualifier(parser, &nested, TBOX_CSS_COMBINATOR_NONE)) return false;
-            } else {
-                return false;
-            }
-            tbox_css_parser_skip_s(parser);
-            if (parser->current.type != TBOX_CSS_TOKEN_RPAREN) return false;
-            tbox_css_parser_advance(parser);
+        bool is = tbox_string_view_equal_cstr(name, "is");
+        bool where = tbox_string_view_equal_cstr(name, "where");
+        bool not = tbox_string_view_equal_cstr(name, "not");
+        bool has = tbox_string_view_equal_cstr(name, "has");
+        if (is || where || not || has) {
             tbox_css_simple_selector *item = tbox_css_parser_push_simple_selector(out, TBOX_CSS_SIMPLE_SELECTOR_PSEUDO, combinator, name);
-            item->negated_selector = nested.data;
-            return true;
+            return tbox_css_parser_selector_arguments(parser, item, argument_start, is || where, has);
         }
         if (tbox_string_view_equal_cstr(name, "nth-child") || tbox_string_view_equal_cstr(name, "nth-of-type") ||
             tbox_string_view_equal_cstr(name, "nth-last-child") || tbox_string_view_equal_cstr(name, "nth-last-of-type")) {
+            bool of = false, space = false;
+            bool child = tbox_string_view_equal_cstr(name, "nth-child") || tbox_string_view_equal_cstr(name, "nth-last-child");
             while (parser->current.type != TBOX_CSS_TOKEN_RPAREN && parser->current.type != TBOX_CSS_TOKEN_EOF) {
                 tbox_css_token_type type = parser->current.type;
+                if (type == TBOX_CSS_TOKEN_IDENT && space && tbox_string_view_equal_ascii_ci(parser->current.text, tbox_string_view_from_cstr("of"))) {
+                    of = true;
+                    break;
+                }
                 if (type != TBOX_CSS_TOKEN_S && type != TBOX_CSS_TOKEN_IDENT && type != TBOX_CSS_TOKEN_NUMBER &&
-                    type != TBOX_CSS_TOKEN_PLUS && !(type == TBOX_CSS_TOKEN_DELIM && parser->current.text.size == 1 && parser->current.text.data[0] == '-'))
-                    return false;
+                    type != TBOX_CSS_TOKEN_PLUS && !(type == TBOX_CSS_TOKEN_DELIM && parser->current.text.size == 1 && parser->current.text.data[0] == '-')) return false;
+                space = type == TBOX_CSS_TOKEN_S;
                 tbox_css_parser_advance(parser);
             }
-            if (parser->current.type != TBOX_CSS_TOKEN_RPAREN || parser->current.offset == argument_start)
-                return false;
+            if ((!of && parser->current.type != TBOX_CSS_TOKEN_RPAREN) || (of && !child)) return false;
             tbox_string_view argument = tbox_css_parser_copy(parser, tbox_string_view_make(parser->tokenizer.input + argument_start, parser->current.offset - argument_start));
-            tbox_css_parser_advance(parser);
+            int64_t a, b;
+            if (!tbox_css_parse_anb(argument, &a, &b)) return false;
             tbox_css_simple_selector *item = tbox_css_parser_push_simple_selector(out, TBOX_CSS_SIMPLE_SELECTOR_PSEUDO, combinator, name);
+            if (of) {
+                size_t list_start = parser->current.offset + parser->current.text.size;
+                tbox_css_parser_advance(parser);
+                if (!tbox_css_parser_selector_arguments(parser, item, list_start, false, false)) return false;
+            } else tbox_css_parser_advance(parser);
             item->pseudo_argument = argument;
+            item->functional = true;
             return true;
         }
         tbox_css_parser_skip_s(parser);
@@ -437,8 +520,13 @@ static bool tbox_css_parser_parse_pseudo_qualifier(tbox_css_parser *parser, tbox
         }
         tbox_css_parser_advance(parser); /* ')' */
 
+        tbox_css_simple_selector plain = { .kind = TBOX_CSS_SIMPLE_SELECTOR_PSEUDO, .name = name };
+        if (tbox_css_selector_pseudo_supported(&plain) ||
+            (tbox_string_view_equal_cstr(name, "lang") && argument.size == 0)) return false;
+
         tbox_css_simple_selector *item = tbox_css_parser_push_simple_selector(out, TBOX_CSS_SIMPLE_SELECTOR_PSEUDO, combinator, name);
         item->pseudo_argument          = argument;
+        item->functional               = true;
         return true;
     }
 
@@ -466,7 +554,12 @@ static bool tbox_css_parser_parse_compound(tbox_css_parser *parser, tbox_vector 
     for (;;) {
         tbox_css_combinator qualifier_combinator = pushed_any ? TBOX_CSS_COMBINATOR_NONE : combinator;
 
-        if (parser->current.type == TBOX_CSS_TOKEN_HASH) {
+        if (parser->current.type == TBOX_CSS_TOKEN_DELIM && tbox_string_view_equal_cstr(parser->current.text, "&")) {
+            tbox_css_simple_selector *item = tbox_css_parser_push_simple_selector(out, TBOX_CSS_SIMPLE_SELECTOR_PSEUDO, qualifier_combinator, tbox_string_view_from_cstr("&"));
+            item->nesting = parser->nesting;
+            tbox_css_parser_advance(parser);
+            pushed_any = true;
+        } else if (parser->current.type == TBOX_CSS_TOKEN_HASH) {
             tbox_string_view name = tbox_css_parser_copy(parser, parser->current.text);
             tbox_css_parser_advance(parser);
             tbox_css_parser_push_simple_selector(out, TBOX_CSS_SIMPLE_SELECTOR_ID, qualifier_combinator, name);
@@ -502,15 +595,43 @@ static bool tbox_css_parser_parse_compound(tbox_css_parser *parser, tbox_vector 
  * S is the one place this has to consult the raw token type instead of
  * blindly skipping it, since S alone (with no '>'/'+'/'~' following) is itself
  * the descendant-combinator signal. */
+static bool tbox_css_parser_span_nesting(const tbox_css_parser *parser, size_t start, size_t end) {
+    tbox_css_tokenizer tokenizer;
+    tbox_css_token token;
+    tbox_css_tokenizer_init(&tokenizer, parser->tokenizer.input + start, end - start);
+    while (tbox_css_tokenizer_next(&tokenizer, &token) && token.type != TBOX_CSS_TOKEN_EOF)
+        if (token.type == TBOX_CSS_TOKEN_DELIM && tbox_string_view_equal_cstr(token.text, "&")) return true;
+    return false;
+}
+
 static bool tbox_css_parser_parse_selector(tbox_css_parser *parser, tbox_css_selector *out_selector) {
     tbox_vector simple_selectors;
     tbox_vector_init(&simple_selectors, parser->arena, sizeof(tbox_css_simple_selector), 0);
 
     tbox_css_combinator combinator = TBOX_CSS_COMBINATOR_NONE;
+    size_t start = parser->current.offset;
+    bool leading = (parser->relative_style || parser->relative_scope) && (parser->current.type == TBOX_CSS_TOKEN_GT ||
+        parser->current.type == TBOX_CSS_TOKEN_PLUS || parser->current.type == TBOX_CSS_TOKEN_TILDE);
+    if (leading) {
+        tbox_css_simple_selector *item = tbox_css_parser_push_simple_selector(&simple_selectors, TBOX_CSS_SIMPLE_SELECTOR_PSEUDO,
+            TBOX_CSS_COMBINATOR_NONE, tbox_string_view_from_cstr(parser->relative_style ? "&" : "scope"));
+        item->nesting = parser->nesting;
+        combinator = parser->current.type == TBOX_CSS_TOKEN_GT ? TBOX_CSS_COMBINATOR_CHILD :
+            parser->current.type == TBOX_CSS_TOKEN_PLUS ? TBOX_CSS_COMBINATOR_ADJACENT_SIBLING : TBOX_CSS_COMBINATOR_GENERAL_SIBLING;
+        tbox_css_parser_advance(parser);
+        tbox_css_parser_skip_s(parser);
+    }
 
     for (;;) {
         if (!tbox_css_parser_parse_compound(parser, &simple_selectors, combinator)) {
             return false;
+        }
+        if (parser->selector_argument) {
+            for (size_t i = 0; i < simple_selectors.length; i++) {
+                const tbox_css_simple_selector *item = tbox_vector_at_const(&simple_selectors, i);
+                if (item->kind == TBOX_CSS_SIMPLE_SELECTOR_PSEUDO &&
+                    ((item->name.size >= 2 && item->name.data[0] == ':') || !tbox_css_selector_pseudo_supported(item))) return false;
+            }
         }
 
         if (parser->current.type == TBOX_CSS_TOKEN_S) {
@@ -533,7 +654,8 @@ static bool tbox_css_parser_parse_selector(tbox_css_parser *parser, tbox_css_sel
                 tbox_css_parser_skip_s(parser);
                 continue;
             }
-            if (tbox_css_token_can_start_simple_selector(parser->current.type)) {
+            if (tbox_css_token_can_start_simple_selector(parser->current.type) ||
+                (parser->current.type == TBOX_CSS_TOKEN_DELIM && tbox_string_view_equal_cstr(parser->current.text, "&"))) {
                 combinator = TBOX_CSS_COMBINATOR_DESCENDANT;
                 continue;
             }
@@ -560,6 +682,16 @@ static bool tbox_css_parser_parse_selector(tbox_css_parser *parser, tbox_css_sel
         break;
     }
 
+    if (parser->relative_style && !leading && !tbox_css_parser_span_nesting(parser, start, parser->current.offset)) {
+        tbox_css_simple_selector *items = tbox_arena_alloc(parser->arena, (simple_selectors.length + 1) * sizeof(*items));
+        if (items == NULL) return false;
+        items[0] = (tbox_css_simple_selector){ .kind = TBOX_CSS_SIMPLE_SELECTOR_PSEUDO,
+            .name = tbox_string_view_from_cstr("&"), .nesting = parser->nesting };
+        memcpy(items + 1, simple_selectors.data, simple_selectors.length * sizeof(*items));
+        items[1].combinator_before = TBOX_CSS_COMBINATOR_DESCENDANT;
+        simple_selectors.data = items;
+        simple_selectors.length++;
+    }
     out_selector->simple_selectors      = simple_selectors.data;
     out_selector->simple_selector_count = simple_selectors.length;
     return true;
@@ -694,50 +826,37 @@ static void tbox_css_parser_parse_declaration_list(tbox_css_parser *parser, tbox
  * `{ color: red; }` block, dropping the rule completely -- this matches
  * CSS2.1's rule that an error anywhere in a selector group invalidates the
  * whole ruleset. */
-static bool tbox_css_parser_parse_ruleset(tbox_css_parser *parser, tbox_css_ruleset *out_ruleset) {
-    tbox_vector selectors;
-    tbox_vector_init(&selectors, parser->arena, sizeof(tbox_css_selector), 0);
-
-    if (!tbox_css_parser_parse_selector_group(parser, &selectors) || parser->current.type != TBOX_CSS_TOKEN_LBRACE) {
-        tbox_css_parser_recover_ruleset(parser);
-        return false;
-    }
-
-    out_ruleset->selectors      = selectors.data;
-    out_ruleset->selector_count = selectors.length;
-
-    tbox_css_parser_parse_declaration_list(parser, out_ruleset);
-    return true;
-}
-
 /* ---- @layer ----
  * A layer is a node under its parent layer (0: the stylesheet itself),
  * created at its first mention; ids are index + 1. A named layer is found
  * again by (parent, name); each anonymous `@layer { }` is a new node. */
-typedef struct tbox_css_layer_node {
-    tbox_string_view name; /* empty: anonymous */
-    size_t parent;
-} tbox_css_layer_node;
-
-static size_t tbox_css_parser_layer_child(tbox_css_parser *parser, size_t parent, tbox_string_view name) {
+static size_t tbox_css_parser_layer_child(tbox_css_parser *parser, size_t parent, tbox_string_view name, const tbox_css_media_condition *media) {
     size_t count = tbox_vector_length(parser->layers);
+    size_t id = count + 1;
     for (size_t i = 0; i < count && name.size > 0; i++) {
         const tbox_css_layer_node *node = tbox_vector_at(parser->layers, i);
-        if (node->parent == parent && tbox_string_view_equal(node->name, name))
-            return i + 1;
+        if (node->parent == parent && tbox_string_view_equal(node->name, name)) {
+            id = i + 1;
+            break;
+        }
     }
-    tbox_css_layer_node *node = tbox_vector_push(parser->layers);
-    node->name                = tbox_css_parser_copy(parser, name);
-    node->parent              = parent;
-    return count + 1;
+    if (id > count) {
+        tbox_css_layer_node *node = tbox_vector_push(parser->layers);
+        node->name                = tbox_css_parser_copy(parser, name);
+        node->parent              = parent;
+        node->rank                = 0;
+    }
+    tbox_css_layer_event *event = tbox_vector_push(parser->layer_events);
+    *event = (tbox_css_layer_event){id, media};
+    return id;
 }
 
 /* The node for dotted `name` ("a.b.c") under `parent`, creating it. */
-static size_t tbox_css_parser_layer_path(tbox_css_parser *parser, size_t parent, tbox_string_view name) {
+static size_t tbox_css_parser_layer_path(tbox_css_parser *parser, size_t parent, tbox_string_view name, const tbox_css_media_condition *media) {
     size_t start = 0;
     for (size_t i = 0; i <= name.size; i++)
         if (i == name.size || name.data[i] == '.') {
-            parent = tbox_css_parser_layer_child(parser, parent, tbox_string_view_make(name.data + start, i - start));
+            parent = tbox_css_parser_layer_child(parser, parent, tbox_string_view_make(name.data + start, i - start), media);
             start  = i + 1;
         }
     return parent;
@@ -776,10 +895,10 @@ static void tbox_css_parser_rank_layers(tbox_vector *layers, size_t parent, unsi
     }
 }
 
-static void tbox_css_parser_parse_rules(tbox_css_parser *parser, tbox_vector *rulesets, tbox_vector *faces, const tbox_css_media_condition *media, bool nested, size_t layer, bool starting);
+static void tbox_css_parser_parse_rules(tbox_css_parser *parser, tbox_vector *rulesets, tbox_vector *faces, const tbox_css_media_condition *media, bool nested, size_t layer, bool starting, bool style_body);
 
 /* Parenthesized selector group in an @scope prelude. */
-static bool tbox_css_parser_scope_bound(tbox_css_parser *parser, tbox_css_selector **out, size_t *count) {
+static bool tbox_css_parser_scope_bound(tbox_css_parser *parser, bool limit, tbox_css_selector **out, size_t *count) {
     if (parser->current.type != TBOX_CSS_TOKEN_LPAREN) return false;
     size_t start = parser->current.offset + 1;
     int depth = 1;
@@ -791,7 +910,16 @@ static bool tbox_css_parser_scope_bound(tbox_css_parser *parser, tbox_css_select
     }
     if (depth != 0) return false;
     size_t end = parser->current.offset;
-    bool valid = tbox_css_parser_parse_standalone_selector_group(parser->tokenizer.input + start, end - start, parser->arena, out, count, NULL);
+    tbox_css_parser bound;
+    tbox_css_parser_init(&bound, parser->tokenizer.input + start, end - start, parser->arena);
+    bound.nesting = limit ? NULL : parser->nesting;
+    bound.relative_style = bound.nesting != NULL;
+    bound.relative_scope = limit || parser->scope != NULL;
+    bound.selector_argument = true; /* strict list, without pseudo-elements */
+    tbox_vector selectors;
+    tbox_vector_init(&selectors, parser->arena, sizeof(tbox_css_selector), 0);
+    bool valid = tbox_css_parser_parse_selector_group(&bound, &selectors) && bound.current.type == TBOX_CSS_TOKEN_EOF;
+    if (valid) { *out = selectors.data; *count = selectors.length; }
     tbox_css_parser_advance(parser);
     tbox_css_parser_skip_s(parser);
     for (size_t i = 0; valid && i < *count; i++)
@@ -810,20 +938,35 @@ static void tbox_css_parser_parse_scope(tbox_css_parser *parser, tbox_vector *ru
     tbox_css_parser_skip_s(parser);
     bool valid = true;
     if (parser->current.type == TBOX_CSS_TOKEN_LPAREN)
-        valid = tbox_css_parser_scope_bound(parser, &scope->start, &scope->start_count);
+        valid = tbox_css_parser_scope_bound(parser, false, &scope->start, &scope->start_count);
     if (valid && parser->current.type == TBOX_CSS_TOKEN_IDENT && tbox_string_view_equal_ascii_ci(parser->current.text, tbox_string_view_from_cstr("to"))) {
         tbox_css_parser_advance(parser);
         tbox_css_parser_skip_s(parser);
-        valid = tbox_css_parser_scope_bound(parser, &scope->limit, &scope->limit_count);
+        valid = tbox_css_parser_scope_bound(parser, true, &scope->limit, &scope->limit_count);
     }
     if (!valid || parser->current.type != TBOX_CSS_TOKEN_LBRACE) {
         tbox_css_parser_skip_at_rule(parser);
         return;
     }
+    const tbox_css_nesting *parent = parser->nesting;
+    const tbox_css_nesting *declaration_parent = parser->declaration_parent;
+    bool relative_scope = parser->relative_scope;
+    /* A scope resets the parent of '&'. Direct declarations select the
+     * root with zero specificity, independently of the outer style rule. */
+    tbox_css_simple_selector *item = tbox_arena_alloc_zero(parser->arena, sizeof(*item));
+    *item = (tbox_css_simple_selector){ .kind = TBOX_CSS_SIMPLE_SELECTOR_PSEUDO, .name = tbox_string_view_from_cstr("&") };
+    tbox_css_selector *selector = tbox_arena_alloc(parser->arena, sizeof(*selector));
+    *selector = (tbox_css_selector){item, 1};
+    parser->declaration_parent = tbox_css_nesting_create(parser->arena, selector, 1);
+    parser->nesting = NULL;
+    parser->relative_scope = true;
     parser->scope = scope;
     tbox_css_parser_advance(parser);
-    tbox_css_parser_parse_rules(parser, rulesets, faces, media, true, layer, starting);
+    tbox_css_parser_parse_rules(parser, rulesets, faces, media, true, layer, starting, false);
     parser->scope = scope->parent;
+    parser->nesting = parent;
+    parser->declaration_parent = declaration_parent;
+    parser->relative_scope = relative_scope;
 }
 
 /* Descriptor rules are kept independently from selector rules. */
@@ -882,9 +1025,9 @@ static void tbox_css_parser_parse_registration(tbox_css_parser *parser, bool pro
 static void tbox_css_parser_parse_layer(tbox_css_parser *parser, tbox_vector *rulesets, tbox_vector *faces, const tbox_css_media_condition *media, size_t layer, bool starting) {
     tbox_css_parser_skip_s(parser);
     if (parser->current.type == TBOX_CSS_TOKEN_LBRACE) {
-        size_t anonymous = tbox_css_parser_layer_child(parser, layer, tbox_string_view_make(NULL, 0));
+        size_t anonymous = tbox_css_parser_layer_child(parser, layer, tbox_string_view_make(NULL, 0), media);
         tbox_css_parser_advance(parser);
-        tbox_css_parser_parse_rules(parser, rulesets, faces, media, true, anonymous, starting);
+        tbox_css_parser_parse_rules(parser, rulesets, faces, media, true, anonymous, starting, false);
         return;
     }
     tbox_string_view names[32];
@@ -902,14 +1045,14 @@ static void tbox_css_parser_parse_layer(tbox_css_parser *parser, tbox_vector *ru
         tbox_css_parser_advance(parser);
     }
     if (valid && count == 1 && parser->current.type == TBOX_CSS_TOKEN_LBRACE) {
-        size_t node = tbox_css_parser_layer_path(parser, layer, names[0]);
+        size_t node = tbox_css_parser_layer_path(parser, layer, names[0], media);
         tbox_css_parser_advance(parser);
-        tbox_css_parser_parse_rules(parser, rulesets, faces, media, true, node, starting);
+        tbox_css_parser_parse_rules(parser, rulesets, faces, media, true, node, starting, false);
         return;
     }
     if (valid && parser->current.type == TBOX_CSS_TOKEN_SEMICOLON) {
         for (size_t i = 0; i < count; i++)
-            tbox_css_parser_layer_path(parser, layer, names[i]);
+            tbox_css_parser_layer_path(parser, layer, names[i], media);
         tbox_css_parser_advance(parser);
         return;
     }
@@ -1011,6 +1154,60 @@ static void tbox_css_parser_parse_keyframes(tbox_css_parser *parser, const tbox_
     rule->media       = media;
 }
 
+/* A declaration starts with IDENT ':' and has no top-level block before
+ * its terminator, except custom properties, whose values may contain {}. */
+static bool tbox_css_parser_style_declaration(const tbox_css_parser *parser) {
+    if (parser->current.type != TBOX_CSS_TOKEN_IDENT) return false;
+    bool custom = parser->current.text.size > 2 && parser->current.text.data[0] == '-' && parser->current.text.data[1] == '-';
+    tbox_css_tokenizer look = parser->tokenizer;
+    tbox_css_token token;
+    do { tbox_css_tokenizer_next(&look, &token); } while (token.type == TBOX_CSS_TOKEN_S);
+    if (custom && token.type == TBOX_CSS_TOKEN_COLON) return true;
+    size_t depth = 0;
+    for (;;) {
+        if (token.type == TBOX_CSS_TOKEN_EOF) return true;
+        if (depth == 0 && (token.type == TBOX_CSS_TOKEN_RBRACE || token.type == TBOX_CSS_TOKEN_SEMICOLON)) return true;
+        if (depth == 0 && token.type == TBOX_CSS_TOKEN_LBRACE) return false;
+        if (tbox_css_token_opens_nested(token.type)) depth++;
+        else if (tbox_css_token_closes_nested(token.type) && depth > 0) depth--;
+        tbox_css_tokenizer_next(&look, &token);
+    }
+}
+
+static void tbox_css_parser_emit_segment(tbox_css_parser *parser, tbox_vector *rulesets, tbox_vector *declarations,
+    const tbox_css_media_condition *media, size_t layer, bool starting, bool *emitted) {
+    if (parser->declaration_parent == NULL || (declarations->length == 0 && *emitted)) return;
+    tbox_css_ruleset rule = { .selectors = parser->declaration_parent->selectors, .selector_count = parser->declaration_parent->count,
+        .declarations = declarations->data, .declaration_count = declarations->length, .media = media,
+        .scope = parser->scope, .layer = (unsigned)layer, .starting_style = starting };
+    *(tbox_css_ruleset *)tbox_vector_push(rulesets) = rule;
+    tbox_vector_init(declarations, parser->arena, sizeof(tbox_css_declaration), 0);
+    *emitted = true;
+}
+
+static void tbox_css_parser_parse_style_rule(tbox_css_parser *parser, tbox_vector *rulesets, tbox_vector *faces,
+    const tbox_css_media_condition *media, size_t layer, bool starting, tbox_vector *declarations, bool *emitted) {
+    tbox_vector selectors;
+    tbox_vector_init(&selectors, parser->arena, sizeof(tbox_css_selector), 0);
+    bool previous_relative = parser->relative_style;
+    parser->relative_style = parser->nesting != NULL;
+    bool valid = tbox_css_parser_parse_selector_group(parser, &selectors) && parser->current.type == TBOX_CSS_TOKEN_LBRACE;
+    parser->relative_style = previous_relative;
+    if (!valid) { tbox_css_parser_recover_ruleset(parser); return; }
+    tbox_css_parser_emit_segment(parser, rulesets, declarations, media, layer, starting, emitted);
+    const tbox_css_nesting *parent = parser->nesting;
+    const tbox_css_nesting *declaration_parent = parser->declaration_parent;
+    bool relative_scope = parser->relative_scope;
+    parser->nesting = tbox_css_nesting_create(parser->arena, selectors.data, selectors.length);
+    parser->declaration_parent = parser->nesting;
+    parser->relative_scope = false;
+    tbox_css_parser_advance(parser);
+    tbox_css_parser_parse_rules(parser, rulesets, faces, media, true, layer, starting, true);
+    parser->nesting = parent;
+    parser->declaration_parent = declaration_parent;
+    parser->relative_scope = relative_scope;
+}
+
 /* stylesheet: [ CDO | CDC | S | statement ]*
  * Forward-progress invariant: every iteration either consumes at least one
  * S/CDO/CDC/AT_KEYWORD token, or calls parse_ruleset, which -- whether it
@@ -1018,7 +1215,20 @@ static void tbox_css_parser_parse_keyframes(tbox_css_parser *parser, const tbox_
  * past where it started (recovery always finds a block to discard or
  * reaches EOF). So the parser can never spin without making progress on
  * malformed input. */
-static void tbox_css_parser_parse_rules(tbox_css_parser *parser, tbox_vector *rulesets, tbox_vector *faces, const tbox_css_media_condition *media, bool nested, size_t layer, bool starting) {
+static void tbox_css_parser_parse_rules(tbox_css_parser *parser, tbox_vector *rulesets, tbox_vector *faces, const tbox_css_media_condition *media, bool nested, size_t layer, bool starting, bool style_body) {
+    if (parser->rule_depth >= 64) {
+        size_t depth = 1;
+        while (parser->current.type != TBOX_CSS_TOKEN_EOF && depth > 0) {
+            if (parser->current.type == TBOX_CSS_TOKEN_LBRACE) depth++;
+            else if (parser->current.type == TBOX_CSS_TOKEN_RBRACE) depth--;
+            tbox_css_parser_advance(parser);
+        }
+        return;
+    }
+    parser->rule_depth++;
+    tbox_vector declarations;
+    tbox_vector_init(&declarations, parser->arena, sizeof(tbox_css_declaration), 0);
+    bool emitted = !style_body;
     for (;;) {
         while (parser->current.type == TBOX_CSS_TOKEN_S || parser->current.type == TBOX_CSS_TOKEN_CDO || parser->current.type == TBOX_CSS_TOKEN_CDC) {
             tbox_css_parser_advance(parser);
@@ -1030,7 +1240,16 @@ static void tbox_css_parser_parse_rules(tbox_css_parser *parser, tbox_vector *ru
             tbox_css_parser_advance(parser);
             break;
         }
+        if (parser->declaration_parent != NULL && parser->current.type == TBOX_CSS_TOKEN_SEMICOLON) {
+            tbox_css_parser_advance(parser);
+            continue;
+        }
+        if (parser->declaration_parent != NULL && tbox_css_parser_style_declaration(parser)) {
+            tbox_css_parser_parse_declaration(parser, &declarations);
+            continue;
+        }
         if (parser->current.type == TBOX_CSS_TOKEN_AT_KEYWORD) {
+            tbox_css_parser_emit_segment(parser, rulesets, &declarations, media, layer, starting, &emitted);
             bool is_scope = tbox_string_view_equal_ascii_ci(parser->current.text, tbox_string_view_from_cstr("scope"));
             bool is_property = tbox_string_view_equal_ascii_ci(parser->current.text, tbox_string_view_from_cstr("property"));
             bool is_counter_style = tbox_string_view_equal_ascii_ci(parser->current.text, tbox_string_view_from_cstr("counter-style"));
@@ -1044,6 +1263,10 @@ static void tbox_css_parser_parse_rules(tbox_css_parser *parser, tbox_vector *ru
             bool is_keyframes = tbox_string_view_equal_ascii_ci(parser->current.text, tbox_string_view_from_cstr("keyframes")) ||
                                 tbox_string_view_equal_ascii_ci(parser->current.text, tbox_string_view_from_cstr("-webkit-keyframes"));
             tbox_css_parser_advance(parser);
+            if (parser->nesting != NULL && (is_property || is_counter_style || is_palette || is_font_face || is_keyframes)) {
+                tbox_css_parser_skip_at_rule(parser);
+                continue;
+            }
             if (is_scope) {
                 tbox_css_parser_parse_scope(parser, rulesets, faces, media, layer, starting);
                 continue;
@@ -1062,7 +1285,7 @@ static void tbox_css_parser_parse_rules(tbox_css_parser *parser, tbox_vector *ru
                 tbox_css_parser_skip_s(parser);
                 if (parser->current.type == TBOX_CSS_TOKEN_LBRACE) {
                     tbox_css_parser_advance(parser);
-                    tbox_css_parser_parse_rules(parser, rulesets, faces, media, true, layer, true);
+                    tbox_css_parser_parse_rules(parser, rulesets, faces, media, true, layer, true, false);
                 } else tbox_css_parser_skip_at_rule(parser);
                 continue;
             }
@@ -1116,7 +1339,7 @@ static void tbox_css_parser_parse_rules(tbox_css_parser *parser, tbox_vector *ru
                     tbox_string_view condition = tbox_string_view_make(parser->tokenizer.input + start, parser->current.offset - start);
                     if (tbox_css_supports(condition)) {
                         tbox_css_parser_advance(parser);
-                        tbox_css_parser_parse_rules(parser, rulesets, faces, media, true, layer, starting);
+                        tbox_css_parser_parse_rules(parser, rulesets, faces, media, true, layer, starting, false);
                     } else tbox_css_parser_skip_block(parser);
                 } else if (parser->current.type == TBOX_CSS_TOKEN_SEMICOLON) tbox_css_parser_advance(parser);
                 continue;
@@ -1139,7 +1362,7 @@ static void tbox_css_parser_parse_rules(tbox_css_parser *parser, tbox_vector *ru
                         condition->parent = media;
                         condition->container = is_container;
                         tbox_css_parser_advance(parser);
-                        tbox_css_parser_parse_rules(parser, rulesets, faces, condition, true, layer, starting);
+                        tbox_css_parser_parse_rules(parser, rulesets, faces, condition, true, layer, starting, false);
                     } else {
                         tbox_css_parser_skip_block(parser);
                     }
@@ -1150,15 +1373,10 @@ static void tbox_css_parser_parse_rules(tbox_css_parser *parser, tbox_vector *ru
             continue;
         }
 
-        tbox_css_ruleset ruleset = {0};
-        if (tbox_css_parser_parse_ruleset(parser, &ruleset)) {
-            ruleset.scope = parser->scope;
-            ruleset.media = media;
-            ruleset.layer = (unsigned)layer; /* a node id until tbox_css_parser_run ranks it */
-            ruleset.starting_style = starting;
-            *(tbox_css_ruleset *)tbox_vector_push(rulesets) = ruleset;
-        }
+        tbox_css_parser_parse_style_rule(parser, rulesets, faces, media, layer, starting, &declarations, &emitted);
     }
+    tbox_css_parser_emit_segment(parser, rulesets, &declarations, media, layer, starting, &emitted);
+    parser->rule_depth--;
 }
 
 void tbox_css_parser_run(tbox_css_parser *parser, tbox_css_ruleset **out_rulesets, size_t *out_ruleset_count, tbox_css_font_face_rule **out_faces, size_t *out_face_count) {
@@ -1169,13 +1387,16 @@ void tbox_css_parser_run(tbox_css_parser *parser, tbox_css_ruleset **out_ruleset
     tbox_vector layers;
     tbox_vector_init(&layers, parser->arena, sizeof(tbox_css_layer_node), 0);
     parser->layers = &layers;
+    tbox_vector layer_events;
+    tbox_vector_init(&layer_events, parser->arena, sizeof(tbox_css_layer_event), 0);
+    parser->layer_events = &layer_events;
     tbox_vector keyframes;
     tbox_vector_init(&keyframes, parser->arena, sizeof(tbox_css_keyframes_rule), 0);
     parser->keyframes = &keyframes;
     tbox_vector palettes;
     tbox_vector_init(&palettes, parser->arena, sizeof(tbox_css_font_palette_rule), 0);
     parser->palettes = &palettes;
-    tbox_css_parser_parse_rules(parser, &rulesets, &faces, NULL, false, 0, false);
+    tbox_css_parser_parse_rules(parser, &rulesets, &faces, NULL, false, 0, false, false);
     parser->keyframes           = NULL;
     parser->palettes = NULL;
     parser->palettes_out = palettes.length > 0 ? palettes.data : NULL;
@@ -1188,12 +1409,21 @@ void tbox_css_parser_run(tbox_css_parser *parser, tbox_css_ruleset **out_ruleset
         unsigned counter = 0;
         if (ranks != NULL)
             tbox_css_parser_rank_layers(&layers, 0, ranks, &counter);
+        for (size_t i = 0; i < layer_count; i++) {
+            tbox_css_layer_node *node = tbox_vector_at(&layers, i);
+            node->rank = ranks != NULL ? ranks[i + 1] : 0;
+        }
         for (size_t i = 0; i < tbox_vector_length(&rulesets); i++) {
             tbox_css_ruleset *ruleset = tbox_vector_at(&rulesets, i);
             ruleset->layer            = ruleset->layer != 0 && ranks != NULL ? ranks[ruleset->layer] : 0;
         }
     }
     parser->layers = NULL;
+    parser->layers_out = layers.data;
+    parser->layers_out_count = layers.length;
+    parser->layer_events = NULL;
+    parser->layer_events_out = layer_events.data;
+    parser->layer_events_out_count = layer_events.length;
 
     *out_rulesets      = rulesets.data;
     *out_ruleset_count = rulesets.length;

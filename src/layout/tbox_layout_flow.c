@@ -41,91 +41,16 @@ static tbox_layout_box *tbox_layout_build_beside_floats(tbox_arena *arena, const
     return box;
 }
 
-/* Walks `node`'s children (TEXT children are no longer always
- * ignored, see below), skipping any ELEMENT whose resolved style->display
- * == TBOX_STYLE_DISPLAY_NONE entirely -- no box, no recursion into its
- * subtree, no contribution to the height sum returned.
- *
- * adjacent siblings now collapse their touching margins (CSS2.1
- * 8.3.1's sibling case -- see docs/dev/historico.md) instead of always summing
- * them. In place of a single running `cursor_y`, this tracks `border_bottom`
- * (the y just past the last positioned sibling's OWN border_box -- not its
- * margin_box: its bottom margin hasn't been "spent" yet, so it stays free to
- * collapse with the next sibling's top margin) and `pending_margin_bottom`
- * (that unspent margin; 0.0 before the first child, which is why the first
- * child's own top margin never collapses with anything -- out of scope here,
- * unchanged since v0-v3). Before building each child, its OWN top margin is
- * resolved (against `children_container.width`, the same base every margin
- * already resolves against) so the gap can be decided ahead of the call: when
- * both the pending bottom margin and this child's top margin are >= 0, the
- * gap collapses to `max(pending_margin_bottom, child_margin_top)`; otherwise
- * (either one negative -- CSS2.1's full negative-margin algorithm is out of
- * scope, see docs/dev/historico.md) the pair falls back to today's behavior, a
- * plain sum of the two. Once the child is built, `border_bottom`/
- * `pending_margin_bottom` are refreshed for the next iteration -- deriving
- * `border_bottom` as `cursor_y + child_box->margin_box.height -
- * child_margin_bottom` rather than reading `child_box->border_box.y`
- * directly: a `position: relative` child's border_box/margin_box carry its
- * visual offset (see below), but `cursor_y` (the static flow position this
- * child was placed at) and `margin_box.height` (unaffected by an x/y-only
- * offset) are not, so this keeps margin collapsing computed entirely in the
- * same unshifted flow coordinate space v0-v3 always used -- a
- * `position: relative` sibling still never disturbs where the next sibling
- * lands. The last child's pending bottom margin never collapses with
- * anything after it (parent/last-child collapsing is out of scope), so it's
- * added in full to the returned total.
- *
- * `positioned_context` (see tbox_layout_positioned_context above)
- * is threaded through so descendants deeper in the recursion know what
- * `absolute`/`fixed` boxes must position against. Before building each
- * child, `child_style->position` is now ALSO peeked (same pattern as
- * `margin[0]` above): `ABSOLUTE`/`FIXED` children are built against a
- * containing block carved out of `positioned_context.nearest_ancestor`
- * (ABSOLUTE) or `positioned_context.viewport` (FIXED) instead of
- * `children_container` -- and, critically, take NO part in flow at all:
- * `border_bottom`/`pending_margin_bottom` are left untouched by them (they
- * never collapse margins with any sibling, in or out of flow) and their
- * height is not added to the returned total (they never count toward the
- * parent's auto-height) -- exactly CSS2.1's rule that out-of-flow boxes do
- * not participate in the block formatting context they're removed from.
- * They are still linked into `parent_box->first_child`/`last_child`/
- * `next_sibling` normally: they remain children of the same DOM parent in
- * the layout tree, just with different geometry (see docs/dev/historico.md). The
- * `cursor_y` passed to tbox_layout_build_element for them is whatever
- * `border_bottom` currently holds -- a valid double, required by the
- * function's signature, but never actually used for their geometry since
- * `style->position != STATIC/RELATIVE/STICKY` there takes the
- * `container.x`/`container.y`-based path instead.
- *
- * gains `container_style` -- `node`'s OWN already-resolved style
- * (the caller, tbox_layout_build_element, already has this as its local
- * `style`), used exclusively to synthesize an eventual anonymous box's style
- * (see tbox_layout_build_anonymous_box above), never for `node`'s ELEMENT
- * children (those keep resolving their OWN style via `styles`, unchanged).
- * Before deciding whether a child is skipped/out-of-flow/in-flow-block (the
- * three pre-v14 cases, all unchanged in behavior), each child is first
- * checked for whether it TRIGGERS a loose-inline-content sequence
- * (tbox_layout_is_inline_run_trigger: non-whitespace TEXT, or an in-flow
- * ELEMENT with display:inline -- see docs/dev/historico.md's v14 "Algoritmo").
- * When it does, tbox_layout_inline_run_end finds the end of that sequence
- * (the first in-flow non-inline ELEMENT or NULL),
- * tbox_layout_build_anonymous_box builds ONE box for the whole
- * [run_start, run_end) range, and the outer loop resumes at `run_end` --
- * never `child->next_sibling` -- so the entire sequence is consumed in one
- * step. The anonymous box is linked into `parent_box->first_child`/
- * `last_child`/`next_sibling` exactly like any other child box (preserving
- * document order against real block siblings around it) and advances
- * `border_bottom` by its own height with NO margin contribution (it has
- * none, see docs/dev/historico.md's "Escopo") -- `pending_margin_bottom` is
- * cleared afterwards, the same way a real block's own (here: zero) bottom
- * margin already clears it for the next sibling. A child that does NOT
- * trigger a sequence falls through to the pre-v14 behavior unchanged:
- * whitespace-only TEXT and display:none ELEMENTs are skipped with no box;
- * out-of-flow and in-flow-block ELEMENTs build via tbox_layout_build_element
- * exactly as before. */
-double tbox_layout_build_children(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_containing_block children_container, double start_y, tbox_layout_box *parent_box, tbox_layout_positioned_context positioned_context, const tbox_style *container_style) {
+/* Block flow keeps adjoining margins as positive/negative extrema.
+ * Empty blocks and fully collapsed anonymous lines preserve the pending
+ * set. Eligible first/last child margins propagate through the private
+ * result to the parent; BFCs, lines, edges and clearance stop propagation.
+ * Out-of-flow children stay linked without advancing the flow cursor.
+ * Relative offsets affect painting, never these static coordinates. */
+static double tbox_layout_build_children_in(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_containing_block children_container, double start_y, tbox_layout_box *parent_box, tbox_layout_positioned_context positioned_context, const tbox_style *container_style, tbox_layout_margin_result *margins, const tbox_html_node *first_child) {
     double border_bottom         = start_y;
-    double pending_margin_bottom = 0.0;
+    tbox_layout_margin_strut pending = {0};
+    bool pending_clearance = false;
     tbox_layout_box *previous    = NULL;
 
     /* `<script>`/`<style>` are HTML5 "raw text" elements -- the
@@ -145,14 +70,14 @@ double tbox_layout_build_children(tbox_arena *arena, const tbox_html_node *node,
         tbox_html_node_get_attribute(node, tbox_string_view_make("open", 4)) == NULL;
     const tbox_html_node *details_summary = NULL;
     if (closed_details)
-        for (const tbox_html_node *candidate = node->first_child; candidate != NULL; candidate = candidate->next_sibling)
+        for (const tbox_html_node *candidate = first_child; candidate != NULL; candidate = candidate->next_sibling)
             if (candidate->type == TBOX_HTML_NODE_ELEMENT && tbox_string_view_equal_cstr(candidate->element.tag_name, "summary")) {
                 details_summary = candidate;
                 break;
             }
 
     bool in_flow_seen = false;
-    for (const tbox_html_node *child = node->first_child; child != NULL;) {
+    for (const tbox_html_node *child = first_child; child != NULL;) {
         if (closed_details && child != details_summary) {
             child = child->next_sibling;
             continue;
@@ -167,10 +92,11 @@ double tbox_layout_build_children(tbox_arena *arena, const tbox_html_node *node,
             const tbox_html_node *run_start = child;
             const tbox_html_node *run_end   = closed_details ? child->next_sibling : tbox_layout_inline_run_end(run_start, styles);
 
-            double cursor_y            = border_bottom + pending_margin_bottom;
+            double cursor_y            = border_bottom + tbox_layout_margin_value(pending);
             /* The first in-flow box of a list item carries its marker. */
             tbox_layout_box *child_box = tbox_layout_build_anonymous_box(arena, run_start, run_end, container_style, styles, fonts, images, children_container.x, cursor_y, children_container.width, &positioned_context, in_flow_seen ? NULL : node);
-            in_flow_seen               = true;
+            bool has_line = child_box->content_box.height != 0.0 || child_box->text_run_count != 0;
+            in_flow_seen |= has_line;
             child_box->parent          = parent_box;
             if (previous == NULL) {
                 parent_box->first_child = child_box;
@@ -180,8 +106,14 @@ double tbox_layout_build_children(tbox_arena *arena, const tbox_html_node *node,
             parent_box->last_child = child_box;
             previous               = child_box;
 
-            border_bottom         = cursor_y + child_box->margin_box.height;
-            pending_margin_bottom = 0.0;
+            /* A fully collapsed line must not interrupt adjoining block
+             * margins. Its out-of-flow descendants stay linked above. */
+            if (has_line) {
+                border_bottom         = cursor_y + child_box->margin_box.height;
+                pending = (tbox_layout_margin_strut){0};
+                pending_clearance = false;
+                if (margins != NULL) margins->through = false;
+            }
 
             child = run_end;
             continue;
@@ -201,16 +133,8 @@ double tbox_layout_build_children(tbox_arena *arena, const tbox_html_node *node,
         }
 
         if (child_style->position == TBOX_STYLE_POSITION_ABSOLUTE || child_style->position == TBOX_STYLE_POSITION_FIXED) {
-            tbox_rect basis                                    = (child_style->position == TBOX_STYLE_POSITION_ABSOLUTE) ? positioned_context.nearest_ancestor : positioned_context.viewport;
-            tbox_layout_containing_block out_of_flow_container = {
-                .x               = basis.x,
-                .y               = basis.y,
-                .width           = basis.width,
-                .height          = basis.height,
-                .height_definite = true, /* a concrete rect -- always definite, see tbox_layout_positioned_context */
-            };
-
-            tbox_layout_box *child_box = tbox_layout_build_element(arena, child, styles, fonts, images, out_of_flow_container, border_bottom, positioned_context, NULL, 0);
+            tbox_rect area = {children_container.x, border_bottom + tbox_layout_margin_value(pending), children_container.width, 0};
+            tbox_layout_box *child_box = tbox_layout_build_positioned(arena, child, styles, fonts, images, positioned_context, area, container_style->direction_rtl);
             child_box->parent          = parent_box;
             if (previous == NULL) {
                 parent_box->first_child = child_box;
@@ -231,7 +155,7 @@ double tbox_layout_build_children(tbox_arena *arena, const tbox_html_node *node,
          * the next in-flow box would start, its margins never collapsing.
          * It does not move border_bottom/pending_margin_bottom. */
         if (tbox_layout_is_float(child, child_style) && positioned_context.floats != NULL) {
-            double y                   = border_bottom + pending_margin_bottom;
+            double y                   = border_bottom + tbox_layout_margin_value(pending);
             tbox_layout_box *child_box = tbox_layout_build_float_box(arena, child, child_style, styles, fonts, images, children_container, y, positioned_context);
             double x, float_y;
             tbox_layout_floats_position(positioned_context.floats, child_style, child_box->margin_box.width, child_box->margin_box.height, children_container.x, children_container.width, y, &x, &float_y);
@@ -261,25 +185,54 @@ double tbox_layout_build_children(tbox_arena *arena, const tbox_html_node *node,
 
         double child_margin_top = tbox_layout_resolve_edge(child_style->margin[0], children_container.width);
 
-        double cursor_y;
-        if (pending_margin_bottom >= 0.0 && child_margin_top >= 0.0) {
-            double gap = pending_margin_bottom > child_margin_top ? pending_margin_bottom : child_margin_top;
-            cursor_y   = border_bottom + gap - child_margin_top;
-        } else {
-            cursor_y = border_bottom + pending_margin_bottom;
-        }
+        tbox_layout_margin_result child_margins = {
+            .before = tbox_layout_margin_make(child_margin_top),
+            .after = tbox_layout_margin_make(tbox_layout_resolve_edge(child_style->margin[2], children_container.width))
+        };
+        double gap = tbox_layout_margin_value(tbox_layout_margin_join(pending, child_margins.before));
+        double cursor_y = border_bottom + gap - child_margin_top;
         /* `clear`: clearance puts the border edge just below the floats
          * of the cleared sides (CSS 2.1 section 9.5.2). */
         double clear_y = tbox_layout_floats_clear_y(positioned_context.floats, child_style->clear);
         if (cursor_y + child_margin_top < clear_y)
             cursor_y = clear_y - child_margin_top;
-
         tbox_layout_box *child_box;
         if (!tbox_layout_floats_empty(positioned_context.floats) && tbox_layout_establishes_bfc(child, child_style, styles))
             child_box = tbox_layout_build_beside_floats(arena, child, styles, fonts, images, children_container, &cursor_y, positioned_context);
         else
-            child_box = tbox_layout_build_element(arena, child, styles, fonts, images, children_container, cursor_y, positioned_context, NULL, 0);
-        in_flow_seen               = true;
+            child_box = tbox_layout_build_element_margins(arena, child, styles, fonts, images, children_container, cursor_y, positioned_context, NULL, 0, NULL, &child_margins);
+
+        bool collapse_top = !in_flow_seen && margins != NULL && margins->allow_before && !pending_clearance;
+        double target = collapse_top ? start_y : border_bottom + tbox_layout_margin_value(tbox_layout_margin_join(pending, child_margins.before));
+        bool cleared = clear_y > target;
+        if (cleared) {
+            collapse_top = false;
+            target = clear_y;
+        }
+        double shift = target - (cursor_y + child_margin_top);
+        if (shift != 0) {
+            if (!tbox_layout_floats_empty(positioned_context.floats) || tbox_layout_has_escaping_positioned(child, styles, child_style->position != TBOX_STYLE_POSITION_STATIC))
+                child_box = tbox_layout_build_element_margins(arena, child, styles, fonts, images, children_container, cursor_y + shift, positioned_context, NULL, 0, NULL, &child_margins);
+            else tbox_layout_translate(child_box, 0, shift);
+        }
+        if (collapse_top) {
+            margins->before = tbox_layout_margin_join(margins->before, child_margins.before);
+            if (child_margins.through) margins->before = tbox_layout_margin_join(margins->before, child_margins.after);
+        }
+        if (child_margins.through && !cleared) {
+            pending = collapse_top ? (tbox_layout_margin_strut){0} :
+                tbox_layout_margin_join(pending, tbox_layout_margin_join(child_margins.before, child_margins.after));
+        } else {
+            in_flow_seen = true;
+            if (margins != NULL) margins->through = false;
+            double flow_height = child_box->border_box.height;
+            if (tbox_layout_table_root(child, child_style))
+                flow_height = child_box->margin_box.height - child_margin_top - tbox_layout_resolve_edge(child_style->margin[2], children_container.width);
+            border_bottom = target + flow_height;
+            pending = child_margins.after;
+        }
+        if (child_margins.through && !cleared) pending_clearance |= child_margins.clearance;
+        else pending_clearance = cleared || child_margins.clearance;
         child_box->parent          = parent_box;
         if (previous == NULL) {
             parent_box->first_child = child_box;
@@ -289,14 +242,27 @@ double tbox_layout_build_children(tbox_arena *arena, const tbox_html_node *node,
         parent_box->last_child = child_box;
         previous               = child_box;
 
-        double child_margin_bottom = tbox_layout_resolve_edge(child_style->margin[2], children_container.width);
-        border_bottom              = cursor_y + child_box->margin_box.height - child_margin_bottom;
-        pending_margin_bottom      = child_margin_bottom;
-
         child = child->next_sibling;
     }
 
-    return (border_bottom - start_y) + pending_margin_bottom;
+    if (margins != NULL && margins->allow_after && !pending_clearance && (!margins->minimum || in_flow_seen)) {
+        margins->after = tbox_layout_margin_join(margins->after, pending);
+        pending = (tbox_layout_margin_strut){0};
+    }
+    if (margins != NULL) margins->clearance = pending_clearance;
+    return (border_bottom - start_y) + tbox_layout_margin_value(pending);
+}
+
+double tbox_layout_build_children(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_containing_block children_container, double start_y, tbox_layout_box *parent_box, tbox_layout_positioned_context positioned_context, const tbox_style *container_style, tbox_layout_margin_result *margins) {
+    tbox_layout_inline_split split;
+    if (tbox_layout_split_inline_blocks(arena, node, styles, &split)) {
+        double height = tbox_layout_build_children_in(arena, node, &split.styles, fonts, images, children_container,
+            start_y, parent_box, positioned_context, container_style, margins, split.root->first_child);
+        tbox_layout_restore_inline_nodes(parent_box->first_child, &split);
+        return height;
+    }
+    return tbox_layout_build_children_in(arena, node, styles, fonts, images, children_container,
+        start_y, parent_box, positioned_context, container_style, margins, node->first_child);
 }
 
 /* builds ONE anonymous block box (`box->node == NULL`, a
@@ -373,6 +339,7 @@ tbox_layout_box *tbox_layout_build_anonymous_box(tbox_arena *arena, const tbox_h
     anon.accent_color             = container_style->accent_color;
     anon.caret_color              = container_style->caret_color;
     anon.root_font_size           = container_style->root_font_size;
+    anon.root_writing_mode        = container_style->root_writing_mode;
     anon.zoom                     = container_style->zoom;
     anon.custom_properties        = container_style->custom_properties;
     anon.font_weight              = container_style->font_weight;
@@ -504,7 +471,8 @@ bool tbox_layout_is_inline_run_trigger(tbox_arena *arena, const tbox_html_node *
             return false;
         const tbox_style *child_style = tbox_layout_style_or_default(styles, child);
         bool is_out_of_flow           = (child_style->position == TBOX_STYLE_POSITION_ABSOLUTE || child_style->position == TBOX_STYLE_POSITION_FIXED);
-        return (child_style->display == TBOX_STYLE_DISPLAY_INLINE || child_style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK || child_style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX || child_style->display == TBOX_STYLE_DISPLAY_INLINE_GRID) && !is_out_of_flow;
+        return (tbox_layout_display_inline(child_style->display) ||
+            ((tbox_layout_tag(child, "br") || tbox_layout_tag(child, "wbr")) && child_style->display != TBOX_STYLE_DISPLAY_NONE)) && !is_out_of_flow;
     }
 
     return false;
@@ -530,7 +498,7 @@ const tbox_html_node *tbox_layout_inline_run_end(const tbox_html_node *run_start
             continue; /* built separately inside the anonymous inline box */
         }
 
-        if (node_style->display == TBOX_STYLE_DISPLAY_INLINE || node_style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK || node_style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX || node_style->display == TBOX_STYLE_DISPLAY_INLINE_GRID) {
+        if (tbox_layout_display_inline(node_style->display) || tbox_layout_tag(node, "br") || tbox_layout_tag(node, "wbr")) {
             continue; /* in-flow inline or inline-block: extends the sequence */
         }
         if (tbox_layout_is_float(node, node_style)) {

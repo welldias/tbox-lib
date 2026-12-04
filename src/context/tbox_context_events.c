@@ -215,9 +215,10 @@ static bool tbox_context_dispatch_click_impl(tbox_context *ctx, double x, double
             const tbox_style *style    = input_box->style;
             const tbox_font_face *face = tbox_layout_style_face(ctx->fonts, style);
             if (face != NULL) {
-                size_t best   = tbox_context_is_textarea(focus) ? tbox_context_cursor_at_point(field, input_box, face, x, y) : tbox_context_cursor_at_x(field, input_box, face, x);
+                size_t best = tbox_context_cursor_at_point_affinity(field, input_box, face, x, y, &field->caret_trailing);
                 field->cursor = best;
                 field->anchor = best;
+                field->has_preferred_x = false;
                 field->reveal = true;
             }
         }
@@ -505,37 +506,46 @@ static bool tbox_context_dispatch_key_event(tbox_context *ctx, tbox_key_event ev
             bool changed  = field->anchor != 0 || field->cursor != field->length;
             field->anchor = 0;
             field->cursor = field->length;
+            field->caret_trailing = true;
+            field->has_preferred_x = false;
             field->reveal = true;
             return changed;
         }
         size_t start = field->cursor, end = field->cursor;
         size_t old_anchor = field->anchor;
+        bool old_trailing = field->caret_trailing;
         switch (event.key) {
         case TBOX_KEY_LEFT:
-            if (!event.shift && field->anchor != field->cursor)
-                field->cursor = field->anchor < field->cursor ? field->anchor : field->cursor;
-            else
-                field->cursor = tbox_utf8_previous(field->value, field->cursor);
+        case TBOX_KEY_RIGHT: {
+            const tbox_layout_box *box = tbox_context_find_box(ctx->root, ctx->focused_node);
+            if (box == NULL || box->style == NULL) return false;
+            const tbox_font_face *face = tbox_layout_style_face(ctx->fonts, box->style);
+            if (face == NULL || !tbox_context_text_horizontal(field, box, face, event.key == TBOX_KEY_RIGHT, event.shift)) return false;
             break;
-        case TBOX_KEY_RIGHT:
-            if (!event.shift && field->anchor != field->cursor)
-                field->cursor = field->anchor > field->cursor ? field->anchor : field->cursor;
-            else
-                field->cursor = tbox_utf8_next(field->value, field->length, field->cursor);
-            break;
+        }
         case TBOX_KEY_HOME:
-            if (multiline) {
+            if (multiline && !event.control && field->line_count > 0) {
+                size_t row = tbox_context_text_row(field, field->cursor, field->caret_trailing);
+                field->cursor = field->lines[row].start < field->length ? field->lines[row].start : field->length;
+            } else if (multiline && !event.control) {
                 while (field->cursor > 0 && field->value[field->cursor - 1] != '\n')
                     field->cursor--;
             } else
                 field->cursor = 0;
+            field->caret_trailing = false;
+            field->has_preferred_x = false;
             break;
         case TBOX_KEY_END:
-            if (multiline) {
+            if (multiline && !event.control && field->line_count > 0) {
+                size_t row = tbox_context_text_row(field, field->cursor, field->caret_trailing);
+                field->cursor = field->lines[row].end < field->length ? field->lines[row].end : field->length;
+            } else if (multiline && !event.control) {
                 while (field->cursor < field->length && field->value[field->cursor] != '\n')
                     field->cursor++;
             } else
                 field->cursor = field->length;
+            field->caret_trailing = true;
+            field->has_preferred_x = false;
             break;
         case TBOX_KEY_UP:
         case TBOX_KEY_DOWN: {
@@ -547,15 +557,7 @@ static bool tbox_context_dispatch_key_event(tbox_context *ctx, tbox_key_event ev
             const tbox_font_face *face = tbox_layout_style_face(ctx->fonts, box->style);
             if (face == NULL)
                 return false;
-            size_t row = 0;
-            for (size_t i = 0; i < field->line_count; i++)
-                if (field->cursor >= field->lines[i].start && field->cursor <= field->lines[i].end)
-                    row = i;
-            tbox_string_view line = tbox_string_view_make(field->value + field->lines[row].start, field->lines[row].end - field->lines[row].start);
-            double x              = box->content_box.x + tbox_text_prefix_width(face, box->style->letter_spacing, line, field->cursor - field->lines[row].start);
-            double height = tbox_context_style_line_height(box->style, face);
-            double y      = box->content_box.y + ((double)row + (event.key == TBOX_KEY_UP ? -0.5 : 1.5)) * height - field->scroll_y;
-            field->cursor = tbox_context_cursor_at_point(field, box, face, x, y);
+            tbox_context_text_vertical(field, box, face, event.key == TBOX_KEY_DOWN);
             break;
         }
         case TBOX_KEY_BACKSPACE:
@@ -563,14 +565,14 @@ static bool tbox_context_dispatch_key_event(tbox_context *ctx, tbox_key_event ev
                 start = field->anchor < field->cursor ? field->anchor : field->cursor;
                 end   = field->anchor > field->cursor ? field->anchor : field->cursor;
             } else
-                start = tbox_utf8_previous(field->value, field->cursor);
+                start = tbox_grapheme_previous(field->value, field->length, field->cursor);
             break;
         case TBOX_KEY_DELETE:
             if (field->anchor != field->cursor) {
                 start = field->anchor < field->cursor ? field->anchor : field->cursor;
                 end   = field->anchor > field->cursor ? field->anchor : field->cursor;
             } else
-                end = tbox_utf8_next(field->value, field->length, field->cursor);
+                end = tbox_grapheme_next(field->value, field->length, field->cursor);
             break;
         default:
             return false;
@@ -579,13 +581,15 @@ static bool tbox_context_dispatch_key_event(tbox_context *ctx, tbox_key_event ev
             if (!event.shift)
                 field->anchor = field->cursor;
             field->reveal = true;
-            return field->cursor != start || field->anchor != old_anchor;
+            return field->cursor != start || field->anchor != old_anchor || field->caret_trailing != old_trailing;
         }
         if (start == end)
             return false;
         memmove(field->value + start, field->value + end, field->length - end + 1);
         field->length -= end - start;
-        field->cursor = field->anchor = start;
+        field->cursor = field->anchor = tbox_grapheme_ceil(field->value, field->length, start);
+        field->caret_trailing = false;
+        field->has_preferred_x = false;
         field->reveal                 = true;
         tbox_context_sync_text_value(ctx, field);
         return true;

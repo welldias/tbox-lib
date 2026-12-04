@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Filtered sibling counting</title>
+<style>
+body { font: 16px sans-serif; color: #24364b; margin: 24px; }
+h1 { font-size: 26px; margin: 0 0 16px; }
+.items { width: 500px; padding: 12px; border: 1px solid #bbc9d8; }
+p { margin: 5px 0; padding: 8px; background: #edf1f7; }
+.item:nth-child(odd of .item) { background: #d4e9ff; }
+.item:nth-last-child(1 of .item) { border: 2px solid #218358; }
+.items > :not(.item) { color: #697587; }
+</style></head><body>
+<h1>Filtered sibling counting</h1><div class="items">
+<p class="item">Item 1: first in the filtered list</p>
+<p>A sibling outside the filter</p>
+<p class="item">Item 2: second in the filtered list</p>
+<p>Another sibling outside the filter</p>
+<p class="item">Item 3: third and last in the filtered list</p>
+</div></body></html>

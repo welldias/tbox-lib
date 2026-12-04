@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Absolute positioning after flow layout</title>
+<style>
+body { margin:24px; font:16px/24px sans-serif; }
+h1 { margin:0 0 16px; font-size:24px; }
+.row { display:flex; gap:24px; }
+.label { margin:0 0 8px; }
+.host { position:relative; width:260px; padding:10px; border:2px solid #889; background:#e8eff6; }
+.flow { height:100px; }
+.bottom { position:absolute; right:10px; bottom:10px; width:80px; height:auto; padding:4px; border:1px solid #175637; background:#238653; }
+.bottom b { display:block; height:20px; }
+.percent { position:absolute; left:10px; top:25%; width:20px; height:50%; background:#5c7cfa; }
+.transformed { transform:translate(0); }
+.static-row { margin-top:24px; }
+.static-host { position:relative; width:260px; padding:10px; border:2px solid #889; }
+.static-flow { height:30px; margin-bottom:10px; background:#dfe7ef; }
+.static-box { position:absolute; width:20px; height:20px; background:#238653; direction:ltr; }
+.rtl { direction:rtl; }
+</style>
+</head>
+<body>
+<h1>Absolute positioning after flow layout</h1>
+<p>The parent height comes from its content. Blue uses percentages; green is bottom-aligned.</p>
+<div class="row">
+<div><p class="label">Positioned parent</p><div class="host"><div class="flow"></div><span><i class="percent"></i><i class="bottom"><b></b></i></span></div></div>
+<div><p class="label">Transformed parent</p><div class="host transformed"><div class="flow"></div><span><i class="percent"></i><i class="bottom"><b></b></i></span></div></div>
+</div>
+<div class="row static-row">
+<div><p class="label">Static position, LTR</p><div class="static-host"><div class="static-flow"></div><i class="static-box"></i><div class="static-flow"></div></div></div>
+<div><p class="label">Static position, RTL</p><div class="static-host rtl"><div class="static-flow"></div><i class="static-box"></i><div class="static-flow"></div></div></div>
+</div>
+</body>
+</html>

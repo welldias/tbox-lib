@@ -15,8 +15,14 @@ static tbox_html_document *parse_cstr(const char *html) {
     return tbox_html_parse(html, strlen(html));
 }
 
+int tbox_test_html_optional_run(void);
+int tbox_test_html_entities_run(void);
+int tbox_test_html_recovery_run(void);
+int tbox_test_html_script_run(void);
+int tbox_test_html_compat_run(void);
+
 int tbox_test_html_parser_tree_run(void) {
-    int failures = 0;
+    int failures = tbox_test_html_optional_run() + tbox_test_html_entities_run() + tbox_test_html_recovery_run() + tbox_test_html_script_run() + tbox_test_html_compat_run();
 
     /* 1: simple element with text. */
     {
@@ -792,7 +798,7 @@ int tbox_test_html_parser_tree_run(void) {
         const tbox_html_node *p = tbox_html_document_root(doc)->first_child;
         const tbox_html_node *t = p->first_child;
         TBOX_TEST_REQUIRE(t != NULL && t->type == TBOX_HTML_NODE_TEXT);
-        TBOX_TEST_ASSERT(text_eq(t->text.text, "a&naoexiste;b c&ampd e&#;f"));
+        TBOX_TEST_ASSERT(text_eq(t->text.text, "a&naoexiste;b c&d e&#;f"));
         tbox_html_document_destroy(doc);
     }
 
@@ -864,16 +870,13 @@ int tbox_test_html_parser_tree_run(void) {
         tbox_html_document_destroy(doc);
     }
 
-    /* 56: "&amp" (one of the ~106 legacy WHATWG names with a semicolon-less
-     * sibling key) without a trailing ';' is still left as literal text --
-     * proof the Step 2 filter excluded the semicolon-less keys, since the
-     * scanner keeps requiring ';' regardless. */
+    /* Legacy named references without a semicolon decode in text. */
     {
         tbox_html_document *doc = parse_cstr("<p>a&amp b</p>");
         const tbox_html_node *p = tbox_html_document_root(doc)->first_child;
         const tbox_html_node *t = p->first_child;
         TBOX_TEST_REQUIRE(t != NULL && t->type == TBOX_HTML_NODE_TEXT);
-        TBOX_TEST_ASSERT(text_eq(t->text.text, "a&amp b"));
+        TBOX_TEST_ASSERT(text_eq(t->text.text, "a& b"));
         tbox_html_document_destroy(doc);
     }
 

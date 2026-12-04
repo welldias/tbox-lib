@@ -17,6 +17,9 @@ bool tbox_raster_op_paint_bounds(const tbox_paint_op *op, int32_t buffer_width, 
  * the screen's edges mean nothing (TBOX_RASTER_UNBOUNDED). */
 bool tbox_raster_op_bounds_in(const tbox_paint_op *op, tbox_rect area, tbox_rect *out);
 
+/* Intersect bounds with only the closed axes of op's rectangular clip. */
+tbox_rect tbox_raster_clip_rect(const tbox_paint_op *op, tbox_rect bounds);
+
 #define TBOX_RASTER_UNBOUNDED ((tbox_rect){ -1048576.0, -1048576.0, 2097152.0, 2097152.0 })
 
 /* The bounding box of `r` mapped through the affine matrix `m`

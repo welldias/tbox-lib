@@ -1,3 +1,4 @@
+#include "layout/tbox_layout_select.h"
 #include "tbox_context_internal.h"
 
 typedef struct tbox_popup_geometry {
@@ -141,6 +142,16 @@ tbox_select_field *tbox_context_select_field(tbox_context *ctx, const tbox_html_
     return field;
 }
 
+static bool tbox_context_select_shape(tbox_arena *arena, const tbox_style *style, const tbox_font_face *face, tbox_string_view label,
+                                       tbox_rect content, tbox_context_text_map *map, const tbox_glyph **glyphs, size_t *glyph_count) {
+    tbox_text_bidi_paragraph paragraph;
+    tbox_layout_box box = { .style = style, .content_box = content };
+    return tbox_context_text_paragraph(arena, label, style, &paragraph) &&
+        tbox_context_text_map_line(arena, &paragraph, 0, 0, label.size, style->unicode_bidi == TBOX_STYLE_UNICODE_BIDI_PLAINTEXT ?
+            tbox_bidi_first_strong_level(paragraph.codepoints, paragraph.count, style->direction_rtl ? 1 : 0) : style->direction_rtl ? 1 : 0, &box, face, map) &&
+        tbox_text_bidi_flatten(arena, &map->visual, glyphs, glyph_count);
+}
+
 void tbox_context_sync_select_boxes(tbox_context *ctx, tbox_layout_box *box) {
     for (; box != NULL; box = box->next_sibling) {
         if (tbox_context_is_select(box->node)) {
@@ -157,7 +168,11 @@ void tbox_context_sync_select_boxes(tbox_context *ctx, tbox_layout_box *box) {
                                      tbox_font_measure_text(face, label), tbox_font_face_line_height(face)},
                             .text = label, .font = face, .style = style,
                         };
-                        tbox_font_shape_into(&ctx->frame_arena, face, label, style->letter_spacing, &run->glyphs, &run->glyph_count);
+                        tbox_context_text_map map;
+                        if (tbox_context_select_shape(&ctx->frame_arena, style, face, label, tbox_layout_select_text_rect(box), &map, &run->glyphs, &run->glyph_count)) {
+                            run->rect.x = map.x;
+                            run->rect.width = map.visual.width;
+                        }
                         box->text_runs = run;
                         box->text_run_count = 1;
                     }
@@ -284,20 +299,19 @@ void tbox_context_popup_reveal_highlight(tbox_context *ctx) {
 }
 
 /* ::picker-icon: a downward triangle of 2px rows (10x6 by default), 4px
- * from the content box's right edge; its box may take a background and
+ * from the content box's inline-end edge; its box may take a background and
  * border too. */
 void tbox_context_paint_select_arrows(const tbox_layout_box *box, tbox_vector *items) {
     for (; box != NULL; box = box->next_sibling) {
         if (tbox_context_is_select(box->node) && box->style != NULL && !box->style->visibility_hidden) {
-            tbox_rect clip = box->content_box;
-            for (const tbox_layout_box *ancestor = box->parent; ancestor != NULL; ancestor = ancestor->parent)
-                if (ancestor->style != NULL && ancestor->style->overflow_y != TBOX_STYLE_OVERFLOW_Y_VISIBLE)
-                    clip = tbox_context_rect_intersection(clip, ancestor->padding_box);
+            tbox_rect clip = box->content_box, ancestor;
+            if (tbox_context_ancestor_clip(box, &ancestor)) clip = tbox_context_rect_intersection(clip, ancestor);
             const tbox_style_part_style *icon = tbox_context_part(box->style, TBOX_STYLE_PART_PICKER_ICON);
             double width  = tbox_context_part_size(icon->width, box->content_box.width, 10.0);
             double height = tbox_context_part_size(icon->height, box->content_box.height, 6.0);
             tbox_rect rect = {box->content_box.x + box->content_box.width - 4.0 - width,
                               box->content_box.y + (box->content_box.height - height) / 2.0, width, height};
+            if (box->style->direction_rtl) rect.x = box->content_box.x + 4.0;
             tbox_context_paint_part(items, rect, icon, (tbox_css_rgba){0, 0, 0, 0}, true, clip);
             tbox_css_rgba color = icon->color_declared ? icon->color : box->style->color;
             int rows = (int)(height / 2.0 + 0.5);
@@ -338,17 +352,24 @@ void tbox_context_paint_select_popup(tbox_context *ctx, tbox_vector *items) {
         const tbox_html_attribute *group_label = group ? tbox_html_node_get_attribute(option, tbox_string_view_make("label", 5)) : NULL;
         tbox_string_view label = group ? (group_label != NULL ? group_label->value : tbox_string_view_make(NULL, 0)) : tbox_context_option_label(ctx, option);
         if (label.size == 0) continue;
-        double indent = tbox_style_length_resolve(style->padding[3], row.width) +
-                        (!group && option->parent != ctx->open_select ? 12.0 : 0.0);
+        double left = tbox_style_length_resolve(style->padding[3], row.width);
+        double right = tbox_style_length_resolve(style->padding[1], row.width);
+        double indent = !group && option->parent != ctx->open_select ? 12.0 : 0.0;
+        if (style->direction_rtl) right += indent;
+        else left += indent;
         double line_height = tbox_font_face_line_height(face);
         tbox_paint_op *op = tbox_vector_push(items);
         *op = (tbox_paint_op){
             .kind = TBOX_PAINT_TEXT_RUN,
-            .rect = {row.x + indent, row.y + (row.height - line_height) / 2.0, row.width - indent, line_height},
+            .rect = {row.x + left, row.y + (row.height - line_height) / 2.0, fmax(0, row.width - left - right), line_height},
             .color = style->color, .text = label, .face = face, .has_clip = true,
             .clip = tbox_context_rect_intersection(row, inner),
         };
-        tbox_font_shape_into(items->arena, face, label, 0.0, &op->glyphs, &op->glyph_count);
+        tbox_context_text_map map;
+        if (tbox_context_select_shape(items->arena, style, face, label, op->rect, &map, &op->glyphs, &op->glyph_count)) {
+            op->rect.x = map.x;
+            op->rect.width = map.visual.width;
+        }
     }
 }
 

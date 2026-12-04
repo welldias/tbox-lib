@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Table alignment and positioned descendants</title>
+<style>
+body { margin:24px; font:16px/24px sans-serif; }
+h1 { margin:0 0 16px; font-size:24px; }
+.grid { display:grid; grid-template-columns:346px 346px; gap:24px; }
+.label { margin:0 0 8px; }
+.host { position:relative; width:320px; height:100px; border:1px solid #889; }
+table { width:100px; margin:0 auto; border-collapse:collapse; background:#e8eff6; }
+td { height:40px; border:1px solid #889; padding:0; }
+.auto table { width:auto; }
+.auto td { width:40px; }
+.auto td+td { width:60px; }
+.auto table+table { min-width:160px; }
+.badge { position:absolute; left:3px; bottom:2px; width:8px; height:8px; background:#238653; }
+.positioned table { position:relative; }
+.absolute table { position:absolute; right:10px; top:10px; margin:0; }
+.sizing table { width:100px; border-collapse:separate; border-spacing:0; border:5px solid #889; padding:10px; }
+.sizing td { height:20px; border:0; }
+.sizing table+table { box-sizing:content-box; }
+</style>
+</head>
+<body>
+<h1>Table alignment and positioned descendants</h1>
+<div class="grid">
+<div><p class="label">Centered, explicit width</p><div class="host"><table><tr><td>A<td>B</table></div></div>
+<div class="auto"><p class="label">Content width and minimum width</p><div class="host"><table><tr><td>A<td>B</table><table><tr><td>C<td>D</table></div></div>
+<div><p class="label">Badge uses the outer containing block</p><div class="host"><table><tr><td>A<i class="badge"></i><td>B</table></div></div>
+<div class="positioned"><p class="label">Badge uses the positioned table</p><div class="host"><table><tr><td>A<i class="badge"></i><td>B</table></div></div>
+<div class="absolute"><p class="label">Right-aligned absolute table</p><div class="host"><table><tr><td>A<td>B</table></div></div>
+<div class="sizing"><p class="label">Default border-box, author content-box</p><div class="host"><table><tr><td>A</table><table><tr><td>B</table></div></div>
+</div>
+</body>
+</html>

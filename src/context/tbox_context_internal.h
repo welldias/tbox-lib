@@ -29,9 +29,11 @@
 #include "base/tbox_number.h"
 #include "base/tbox_release.h"
 #include "base/tbox_string.h"
+#include "base/tbox_grapheme.h"
 #include "base/tbox_vector.h"
 #include "context/tbox_context_hit_test.h"
 #include "font/tbox_font_measure.h"
+#include "font/tbox_font_bidi.h"
 #include "layout/tbox_layout_bidi.h"
 #include "layout/tbox_layout_password.h"
 
@@ -63,6 +65,9 @@ typedef struct tbox_text_field {
     const tbox_html_node *node;
     char *value;
     size_t length, capacity, cursor, anchor;
+    bool caret_trailing;
+    double preferred_x;
+    bool has_preferred_x;
     double scroll_x, scroll_y;
     struct tbox_text_line *lines;
     size_t line_count;
@@ -117,10 +122,43 @@ typedef struct tbox_animation_state {
     struct tbox_animation_state *next;
 } tbox_animation_state;
 
+struct tbox_context_text_map;
 typedef struct tbox_text_line {
     size_t start, end;
     double width;
+    const tbox_text_bidi_paragraph *paragraph;
+    uint8_t inline_base;
+    const struct tbox_context_text_map *map;
 } tbox_text_line;
+
+typedef struct tbox_context_text_map {
+    tbox_text_bidi_line visual;
+    const size_t *source_offsets, *display_offsets;
+    size_t boundary_count, source_start;
+    uint8_t inline_base;
+    double x;
+} tbox_context_text_map;
+
+typedef struct tbox_context_text_highlight {
+    tbox_rect rect;
+    const tbox_glyph *glyphs;
+    size_t glyph_count;
+} tbox_context_text_highlight;
+
+bool tbox_context_text_paragraph(tbox_arena *arena, tbox_string_view text, const tbox_style *style, tbox_text_bidi_paragraph *out);
+bool tbox_context_text_map_line(tbox_arena *arena, const tbox_text_bidi_paragraph *paragraph, size_t source_start, size_t start, size_t end, uint8_t inline_base, const tbox_layout_box *box, const tbox_font_face *face, tbox_context_text_map *out);
+bool tbox_context_text_map_make(tbox_arena *arena, const tbox_text_field *field, const tbox_layout_box *box, const tbox_font_face *face, size_t start, size_t end, tbox_context_text_map *out);
+size_t tbox_context_text_highlights(tbox_arena *arena, const tbox_context_text_map *map, const tbox_glyph *glyphs, size_t glyph_count, size_t source_start, size_t source_end, double shift_x, double y, double height, tbox_rect clip, tbox_context_text_highlight **out);
+void tbox_context_text_background(tbox_vector *items, const tbox_context_text_highlight *highlights, size_t count, const tbox_style_part_style *selection, tbox_rect clip);
+void tbox_context_text_foreground(tbox_vector *items, const tbox_paint_op *op, const tbox_context_text_highlight *highlights, size_t count, const tbox_style_part_style *selection);
+size_t tbox_context_text_map_display(const tbox_context_text_map *map, size_t source);
+size_t tbox_context_text_map_source(const tbox_context_text_map *map, size_t display);
+double tbox_context_text_map_caret(const tbox_context_text_map *map, size_t offset, bool trailing);
+size_t tbox_context_text_map_hit(const tbox_context_text_map *map, double x, bool *trailing);
+size_t tbox_context_text_row(const tbox_text_field *field, size_t offset, bool trailing);
+bool tbox_context_text_horizontal(tbox_text_field *field, const tbox_layout_box *box, const tbox_font_face *face, bool right, bool shift);
+bool tbox_context_text_vertical(tbox_text_field *field, const tbox_layout_box *box, const tbox_font_face *face, bool down);
+size_t tbox_context_cursor_at_point_affinity(const tbox_text_field *field, const tbox_layout_box *box, const tbox_font_face *face, double x, double y, bool *trailing);
 
 typedef struct tbox_select_field {
     const tbox_html_node *node;
@@ -129,8 +167,7 @@ typedef struct tbox_select_field {
     struct tbox_select_field *next;
 } tbox_select_field;
 
-typedef struct tbox_scroll_state {
-    const tbox_html_node *node;
+typedef struct tbox_scroll_axis {
     double y;
     /* scroll-behavior: smooth -- y eases from `from_y` to `target_y`
      * starting at `start_time` (ctx->animation_time) while `animating`. */
@@ -142,6 +179,22 @@ typedef struct tbox_scroll_state {
      * began (for scroll-snap-stop: always). */
     bool snap_pending;
     double snap_time, snap_origin_y;
+    const tbox_html_node *snap_node; /* compared with current boxes, never dereferenced */
+    bool snap_initialized;
+} tbox_scroll_axis;
+
+typedef struct tbox_scroll_snap_target {
+    double position;
+    const tbox_html_node *node;
+} tbox_scroll_snap_target;
+
+bool tbox_context_snap_target(const tbox_layout_box *container, double y, double origin,
+    double minimum, double maximum, bool horizontal, double other_offset,
+    const tbox_html_node *preferred, tbox_scroll_snap_target *out);
+
+typedef struct tbox_scroll_state {
+    const tbox_html_node *node;
+    tbox_scroll_axis axes[2]; /* vertical, horizontal */
     struct tbox_scroll_state *next;
 } tbox_scroll_state;
 
@@ -267,7 +320,9 @@ struct tbox_context {
     tbox_scroll_state *scroll_states;
     const tbox_html_node *scroll_drag_node;
     const tbox_html_node *scroll_thumb_hover; /* box whose scrollbar thumb is under the pointer (compared, never dereferenced) */
+    bool scroll_thumb_hover_horizontal;
     double scroll_drag_grab_y;
+    bool scroll_drag_horizontal;
     bool scroll_pointer_consumed;
     tbox_resize_state *resize_states;
     tbox_virtual_table *virtual_tables;
@@ -422,7 +477,7 @@ bool tbox_context_resize_press(tbox_context *ctx, double x, double y);
 bool tbox_context_resize_drag(tbox_context *ctx, double x, double y);
 void tbox_context_free_resize_states(tbox_context *ctx);
 /* The node whose scrollbar thumb is at (x, y), or NULL. */
-const tbox_html_node *tbox_context_scrollbar_thumb_at(tbox_context *ctx, double x, double y);
+const tbox_html_node *tbox_context_scrollbar_thumb_at(tbox_context *ctx, double x, double y, bool *horizontal);
 void tbox_context_push_fill(tbox_vector *items, tbox_rect rect, tbox_css_rgba color, bool has_clip, tbox_rect clip);
 void tbox_context_paint_select_arrows(const tbox_layout_box *box, tbox_vector *items);
 void tbox_context_paint_number_steppers(const tbox_layout_box *box, tbox_vector *items);
@@ -436,6 +491,7 @@ void tbox_context_paint_date_popup(tbox_context *ctx, tbox_vector *items);
 void tbox_context_paint_file_controls(tbox_context *ctx, const tbox_layout_box *box, tbox_vector *items);
 void tbox_context_paint_file_popup(tbox_context *ctx, tbox_vector *items);
 void tbox_context_layout_textareas(tbox_context *ctx, tbox_layout_box *box);
+void tbox_context_layout_text_inputs(tbox_context *ctx, tbox_layout_box *box);
 void tbox_context_paint_text_input_caret(tbox_context *ctx, tbox_display_list *out_list);
 void tbox_context_paint_textarea_caret(tbox_context *ctx, tbox_display_list *out_list);
 bool tbox_context_point_in_rect(tbox_rect r, double x, double y);
@@ -450,7 +506,6 @@ bool tbox_context_is_text_input(const tbox_html_node *node);
 bool tbox_context_is_search_input(const tbox_html_node *node);
 /* Width of value[0..offset) as `node` draws it (masked for a password),
  * within the shaping of the whole value. */
-double tbox_context_input_advance(const tbox_html_node *node, const tbox_font_face *face, tbox_string_view value, size_t offset, double letter_spacing);
 bool tbox_context_is_number_input(const tbox_html_node *node);
 /* The number input's ::step-control column, or a non-empty search input's
  * ::clear-icon column, at the content box's right edge (16px wide by

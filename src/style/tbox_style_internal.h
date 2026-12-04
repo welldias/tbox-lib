@@ -24,6 +24,7 @@ typedef struct tbox_style_units {
     /* ex and ch as fractions of font_size (tbox_style.ex_ratio/ch_ratio);
      * 0 falls back to 0.5. */
     double ex_ratio, ch_ratio;
+    tbox_style_frame viewport_frame; /* writing mode of the root, for vi/vb */
 } tbox_style_units;
 
 /* The physical side (top, right, bottom, left) of logical side `side`
@@ -46,6 +47,7 @@ typedef struct tbox_style_calc_value {
 /* Typed value/function parsers. False leaves error recovery to the property
  * resolver; these routines do not perform cascade or mutate DOM state. */
 bool tbox_style_parse_number(tbox_string_view text, double *out_value);
+void tbox_style_table_reindex(tbox_arena *arena, tbox_style_table *table);
 bool tbox_style_parse_initial_letter(tbox_string_view value, double *size, int *sink);
 bool tbox_style_parse_hanging_punctuation(tbox_string_view value, unsigned *bits);
 bool tbox_style_inline_declaration_valid(tbox_string_view property, tbox_string_view value);
@@ -206,6 +208,15 @@ bool tbox_style_vars_registered_present(const tbox_css_computed_style *computed)
  * the element's custom-property set for its children (its own
  * declarations chained to `inherited`) when `keep_own`, else `inherited`. */
 tbox_css_computed_style tbox_style_vars_substitute(const tbox_css_computed_style *computed, const tbox_style_units *units, const tbox_style_custom_properties *inherited, tbox_arena *arena, const tbox_style_custom_properties **out_own, bool keep_own);
+bool tbox_style_vars_value(tbox_arena *arena, const tbox_style_units *units, tbox_string_view value,
+    const tbox_css_computed_style *computed, const tbox_style_custom_properties *inherited, tbox_string_view *out);
+bool tbox_style_rollbacks_present(const tbox_css_computed_style *computed,
+    const tbox_style_custom_properties *inherited, tbox_arena *arena);
+
+typedef void (*tbox_style_rollback_resolver)(tbox_style *out, const tbox_css_computed_style *computed, const void *userdata);
+void tbox_style_rollbacks_apply(tbox_style *style, const tbox_style *parent,
+    const tbox_css_computed_style *computed, tbox_arena *arena,
+    tbox_style_rollback_resolver resolve, const void *userdata, double width, double height, bool quirks_table_color);
 
 /* The value of custom property `name` in `set` (own or inherited), for
  * container style() queries; false when undefined. */
@@ -282,6 +293,10 @@ bool tbox_style_composition_declaration_valid(tbox_string_view name, tbox_string
  * so the cascade skips them. tests/style/test_style.c keeps the two in
  * step. */
 bool tbox_style_declaration_checked(tbox_string_view property);
+bool tbox_style_declaration_valid(tbox_string_view property, tbox_string_view value);
+bool tbox_style_values_declaration_valid(tbox_string_view property, tbox_string_view value);
+bool tbox_style_parse_display(tbox_string_view value, tbox_style_display *out);
+bool tbox_style_parse_font_size(tbox_string_view value, double parent_size, const tbox_style_units *units, double *out);
 
 /* The `index`th name of the table tbox_style_declaration_checked searches,
  * NULL past the last one (for that test). */

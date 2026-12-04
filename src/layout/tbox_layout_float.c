@@ -470,17 +470,19 @@ bool tbox_layout_establishes_bfc(const tbox_html_node *node, const tbox_style *s
         return true;
     if (style->display != TBOX_STYLE_DISPLAY_BLOCK || style->display_flow_root)
         return true; /* inline-block, flex and inline-flex too */
-    if (style->overflow_y != TBOX_STYLE_OVERFLOW_Y_VISIBLE || style->overflow_x != TBOX_STYLE_OVERFLOW_Y_VISIBLE)
+    if ((style->overflow_y != TBOX_STYLE_OVERFLOW_Y_VISIBLE && style->overflow_y != TBOX_STYLE_OVERFLOW_Y_CLIP) ||
+        (style->overflow_x != TBOX_STYLE_OVERFLOW_Y_VISIBLE && style->overflow_x != TBOX_STYLE_OVERFLOW_Y_CLIP))
         return true;
-    if (tbox_layout_tag(node, "table") || tbox_layout_table_cell_node(node) || tbox_layout_tag(node, "caption") || tbox_layout_tag(node, "html"))
+    if (tbox_layout_table_root(node, style) || tbox_layout_table_cell(node, style) || tbox_layout_table_role(node, style) == TBOX_STYLE_DISPLAY_TABLE_CAPTION || tbox_layout_tag(node, "html"))
         return true;
     /* Replaced elements and form controls never let lines into them. */
     if (tbox_layout_is_replaced_image(node) || tbox_layout_tag(node, "input") || tbox_layout_tag(node, "button") || tbox_layout_is_select(node) || tbox_layout_is_textarea(node))
         return true;
     if (node->parent != NULL && node->parent->type == TBOX_HTML_NODE_ELEMENT) {
         const tbox_style *parent = tbox_layout_style_or_default(styles, node->parent);
-        if (parent->display == TBOX_STYLE_DISPLAY_FLEX || parent->display == TBOX_STYLE_DISPLAY_INLINE_FLEX)
-            return true; /* a flex item */
+        if (parent->display == TBOX_STYLE_DISPLAY_FLEX || parent->display == TBOX_STYLE_DISPLAY_INLINE_FLEX ||
+            parent->display == TBOX_STYLE_DISPLAY_GRID || parent->display == TBOX_STYLE_DISPLAY_INLINE_GRID)
+            return true; /* flex/grid items establish independent formatting contexts */
     }
     return false;
 }

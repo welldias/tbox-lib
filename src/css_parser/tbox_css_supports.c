@@ -1,8 +1,8 @@
 /* `@supports` conditions (CSS Conditional 3 §6), evaluated once, at parse
  * time: what tbox supports never changes while it runs. A declaration is
- * supported when tbox resolves the property, not when it accepts that
- * exact value -- except for the few values below that would mislead
- * feature detection (3D functions in `transform`...). */
+ * supported when its property is known and the shared value validators
+ * accept it. Some partial families still validate only selected forms;
+ * flattened 3D transforms are rejected for feature detection. */
 
 #include <stdbool.h>
 #include <string.h>
@@ -401,26 +401,6 @@ static const char *const tbox_css_supported_properties[] = {
     "zoom",
 };
 
-/* Values accepted by tbox's `display`. */
-static const char *const tbox_css_supported_displays[] = {
-    "block",
-    "inline",
-    "none",
-    "inline-block",
-    "flex",
-    "inline-flex",
-    "grid",
-    "inline-grid",
-    "flow-root",
-    "list-item",
-    "-webkit-box",
-    "block flow-root",
-    "inherit",
-    "initial",
-    "unset",
-    "revert",
-};
-
 /* Function names that make a value unsupported, per property. */
 typedef struct tbox_css_unsupported_function {
     const char *property, *function;
@@ -490,7 +470,11 @@ static const char *tbox_css_supports_close(const char *from, const char *end) {
 /* Pseudo-classes and pseudo-elements the selector matcher knows
  * (src/css_selector/tbox_css_selector_match.c); the parser accepts any. */
 static const char *const tbox_css_supported_pseudos[] = {
+    "&",
     "not",
+    "is",
+    "where",
+    "has",
     "lang",
     "first-child",
     "last-child",
@@ -516,6 +500,7 @@ static const char *const tbox_css_supported_pseudos[] = {
     "focus-within",
     "link",
     "any-link",
+    "visited", /* no history: this valid pseudo-class always matches nothing */
     "checked",
     "::before",
     "::after",
@@ -524,6 +509,19 @@ static const char *const tbox_css_supported_pseudos[] = {
     "::first-letter",
     "::placeholder",
 };
+
+bool tbox_css_selector_pseudo_supported(const tbox_css_simple_selector *item) {
+    bool list = tbox_string_view_equal_cstr(item->name, "is") || tbox_string_view_equal_cstr(item->name, "where") ||
+                tbox_string_view_equal_cstr(item->name, "not") || tbox_string_view_equal_cstr(item->name, "has");
+    bool functional = list || tbox_string_view_equal_cstr(item->name, "lang") ||
+        tbox_string_view_equal_cstr(item->name, "nth-child") || tbox_string_view_equal_cstr(item->name, "nth-last-child") ||
+        tbox_string_view_equal_cstr(item->name, "nth-of-type") || tbox_string_view_equal_cstr(item->name, "nth-last-of-type");
+    if (item->functional != functional) return false;
+    if (tbox_string_view_equal_cstr(item->name, "lang") && item->pseudo_argument.size == 0) return false;
+    for (size_t i = 0; i < sizeof(tbox_css_supported_pseudos) / sizeof(tbox_css_supported_pseudos[0]); i++)
+        if (tbox_string_view_equal_cstr(item->name, tbox_css_supported_pseudos[i])) return true;
+    return false;
+}
 
 static bool tbox_css_supports_selector(tbox_string_view text) {
     tbox_arena arena             = tbox_arena_create(0);
@@ -535,10 +533,7 @@ static bool tbox_css_supports_selector(tbox_string_view text) {
             const tbox_css_simple_selector *simple = &selectors[i].simple_selectors[j];
             if (simple->kind != TBOX_CSS_SIMPLE_SELECTOR_PSEUDO)
                 continue;
-            bool known = false;
-            for (size_t k = 0; k < sizeof(tbox_css_supported_pseudos) / sizeof(tbox_css_supported_pseudos[0]) && !known; k++)
-                known = tbox_string_view_equal_ascii_ci(simple->name, tbox_string_view_from_cstr(tbox_css_supported_pseudos[k]));
-            ok = known;
+            ok = tbox_css_selector_pseudo_supported(simple);
         }
     tbox_arena_destroy(&arena);
     return ok;
@@ -567,43 +562,17 @@ static bool tbox_css_supports_uses_function(tbox_string_view value, const char *
 }
 
 static bool tbox_css_supports_declaration(tbox_string_view name, tbox_string_view value) {
-    if (name.size == 0 || value.size == 0)
+    if (name.size == 0)
         return false;
     if (name.size > 2 && name.data[0] == '-' && name.data[1] == '-')
         return true; /* custom property: any value */
+    if (value.size == 0) return false;
     bool known = false;
     for (size_t i = 0; i < sizeof(tbox_css_supported_properties) / sizeof(tbox_css_supported_properties[0]) && !known; i++)
         known = tbox_string_view_equal_ascii_ci(name, tbox_string_view_from_cstr(tbox_css_supported_properties[i]));
     if (!known)
         return false;
-    if (!tbox_style_paint_declaration_valid(name, value)) return false;
-    if (!tbox_style_svg_declaration_valid(name, value)) return false;
-    if (!tbox_style_motion_declaration_valid(name, value))
-        return false;
-    tbox_string_view composition = name;
-    if (tbox_string_view_starts_with_ascii_ci(composition, "-webkit-")) composition.data += 8, composition.size -= 8;
-    if (tbox_string_view_equal_ascii_ci(composition, tbox_string_view_from_cstr("box-reflect")) ||
-        tbox_string_view_equal_ascii_ci(composition, tbox_string_view_from_cstr("box-decoration-break")) ||
-        tbox_string_view_equal_ascii_ci(composition, tbox_string_view_from_cstr("mask")) ||
-        tbox_string_view_starts_with_ascii_ci(composition, "mask-"))
-        return tbox_style_composition_declaration_valid(name, value);
-    if (!tbox_style_inline_declaration_valid(name, value))
-        return false;
-    static const char *const opentype[] = {
-        "font-feature-settings", "font-variant-ligatures", "font-variant-numeric",
-        "font-variant-east-asian", "font-variant-alternates", "font-language-override",
-        "font-palette", "font-variant"
-    };
-    for (size_t i = 0; i < sizeof(opentype) / sizeof(opentype[0]); i++) {
-        if (!tbox_string_view_equal_ascii_ci(name, tbox_string_view_from_cstr(opentype[i]))) continue;
-        return tbox_style_opentype_declaration_valid(name, value);
-    }
-    if (tbox_string_view_equal_ascii_ci(name, tbox_string_view_from_cstr("display"))) {
-        for (size_t i = 0; i < sizeof(tbox_css_supported_displays) / sizeof(tbox_css_supported_displays[0]); i++)
-            if (tbox_string_view_equal_ascii_ci(value, tbox_string_view_from_cstr(tbox_css_supported_displays[i])))
-                return true;
-        return false;
-    }
+    if (!tbox_style_declaration_valid(name, value)) return false;
     /* text-combine-upright: digits <n> is not supported. */
     if (tbox_string_view_equal_ascii_ci(name, tbox_string_view_from_cstr("text-combine-upright")) && tbox_string_view_starts_with_ascii_ci(value, "digits"))
         return false;

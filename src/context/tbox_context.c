@@ -1,4 +1,5 @@
 #include "tbox_context_internal.h"
+#include "render/tbox_render_internal.h"
 #include "tbox_ua_style.h"
 #include "css_parser/tbox_css_stylesheet.h"
 
@@ -37,6 +38,8 @@ static void tbox_context_append_paint(tbox_context *ctx, tbox_display_list *list
     if (list->count > 0)
         memcpy(items, list->items, list->count * sizeof(*items));
     memcpy(items + list->count, extra->data, extra->length * sizeof(*items));
+    for (size_t i = list->count; i < list->count + extra->length; i++)
+        tbox_render_finalize_clip(&items[i]);
     list->items = items;
     list->count += extra->length;
 }
@@ -308,7 +311,7 @@ tbox_context *tbox_context_open_with_options(const char *html, size_t html_lengt
     tbox_context_options options = options_in != NULL ? *options_in : tbox_context_options_default();
     if (options.control_css != NULL && options.control_css_length == SIZE_MAX)
         return NULL;
-    tbox_html_document *document = tbox_html_parse(html, html_length);
+    tbox_html_document *document = options.html_document_mode ? tbox_html_parse_document(html, html_length) : tbox_html_parse(html, html_length);
     if (document == NULL) {
         return NULL;
     }
@@ -595,6 +598,10 @@ void tbox_context_run_frame(tbox_context *ctx, double viewport_width, double vie
     /* Before the reset: a virtual table's handler may call anything,
      * including what reads the last frame's boxes. */
     tbox_context_virtual_tables_update(ctx);
+    for (tbox_text_field *field = ctx->text_fields; field != NULL; field = field->next) {
+        field->lines = NULL;
+        field->line_count = 0;
+    }
     tbox_arena_reset(&ctx->frame_arena);
     ctx->styles = (tbox_style_table){ 0 };
 
@@ -685,6 +692,7 @@ void tbox_context_run_frame(tbox_context *ctx, double viewport_width, double vie
     tbox_context_reveal_focused(ctx);
     tbox_context_apply_sticky(ctx, viewport_width, viewport_height);
     tbox_context_sync_select_boxes(ctx, ctx->root);
+    tbox_context_layout_text_inputs(ctx, ctx->root);
     tbox_context_layout_textareas(ctx, ctx->root);
     ctx->viewport_width  = viewport_width;
     ctx->viewport_height = viewport_height;
@@ -748,17 +756,21 @@ tbox_html_node *tbox_context_find_id(tbox_html_node *node, tbox_string_view id) 
 /* The document root is reachable only as const through the public parser
  * API, but the context owns the document: handing out mutable nodes here
  * is what spares applications the cast. */
-static tbox_html_node *tbox_context_root(tbox_context *ctx) {
+static tbox_html_node *tbox_context_root(const tbox_context *ctx) {
     return ctx != NULL ? (tbox_html_node *)tbox_html_document_root(ctx->document) : NULL;
 }
 
+/* Public queries retain a mutable owner: they return its mutable DOM nodes. */
+// cppcheck-suppress constParameterPointer
 tbox_html_node *tbox_context_get_element_by_id(tbox_context *ctx, tbox_string_view id) {
     tbox_html_node *root = tbox_context_root(ctx);
     return root != NULL && id.size > 0 ? tbox_context_find_id(root, id) : NULL;
 }
 
+/* Keep the established mutable-owner API, as in get_element_by_id. */
+// cppcheck-suppress constParameterPointer
 tbox_html_node *tbox_context_query(tbox_context *ctx, const char *selector, size_t length) {
-    tbox_html_node *root = tbox_context_root(ctx);
+    const tbox_html_node *root = tbox_context_root(ctx);
     if (root == NULL) return NULL;
     tbox_css_selector_query *query = tbox_css_selector_compile(selector, length, NULL);
     tbox_html_node *found          = (tbox_html_node *)tbox_css_selector_query_first(query, root);
@@ -766,8 +778,10 @@ tbox_html_node *tbox_context_query(tbox_context *ctx, const char *selector, size
     return found;
 }
 
+/* Keep the established mutable-owner API, as in get_element_by_id. */
+// cppcheck-suppress constParameterPointer
 tbox_css_selector_node_set tbox_context_query_all(tbox_context *ctx, const char *selector, size_t length) {
-    tbox_html_node *root = tbox_context_root(ctx);
+    const tbox_html_node *root = tbox_context_root(ctx);
     if (root == NULL) return (tbox_css_selector_node_set){ .items = NULL, .count = 0, .reserved_ = NULL };
     return tbox_css_selector_select(root, selector, length);
 }

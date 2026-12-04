@@ -95,6 +95,21 @@ static const tbox_layout_box *find_box_for_node(const tbox_layout_box *box, cons
     return NULL;
 }
 
+/* Parsed tables contain an implicit tbody even when source omits it. */
+static tbox_layout_box *first_table_row_box(const tbox_layout_box *table) {
+    if (table == NULL) return NULL;
+    for (tbox_layout_box *child = table->first_child; child != NULL; child = child->next_sibling) {
+        if (child->node == NULL || child->node->type != TBOX_HTML_NODE_ELEMENT) continue;
+        tbox_string_view tag = child->node->element.tag_name;
+        if (string_view_equal_cstr(tag, "tr")) return child;
+        if (string_view_equal_cstr(tag, "tbody") || string_view_equal_cstr(tag, "thead") || string_view_equal_cstr(tag, "tfoot")) {
+            tbox_layout_box *row = first_table_row_box(child);
+            if (row != NULL) return row;
+        }
+    }
+    return NULL;
+}
+
 static const tbox_html_node *find_html_id(const tbox_html_node *node, const char *id) {
     for (; node != NULL; node = node->next_sibling) {
         if (node->type == TBOX_HTML_NODE_ELEMENT) {
@@ -138,6 +153,10 @@ static bool tbox_test_layout_resolver(void *userdata, const tbox_font_query *que
 
 int tbox_test_grid_run(tbox_font_face_cache *fonts);
 int tbox_test_multicol_run(tbox_font_face_cache *fonts);
+int tbox_test_flow_run(tbox_font_face_cache *fonts);
+int tbox_test_inline_breaks_run(tbox_font_face_cache *fonts);
+int tbox_test_positioned_run(tbox_font_face_cache *fonts);
+int tbox_test_table_flow_run(tbox_font_face_cache *fonts);
 int tbox_test_motion_layout_run(tbox_font_face_cache *fonts);
 int tbox_test_inline_typography_run(tbox_font_face_cache *fonts);
 int tbox_test_writing_mode_run(tbox_font_face_cache *fonts);
@@ -767,9 +786,8 @@ int tbox_test_layout_run(void) {
         tbox_html_document_destroy(doc);
     }
 
-    /* 20: same as above, but the second sibling's margin-top is
-     * negative (-5px): the pair must NOT collapse (a negative side always
-     * falls back to today's sum), leaving a 5px gap (10 + (-5)). */
+    /* 20: opposite signs combine the positive and negative contributions,
+     * leaving a 5px gap (10 + (-5)). */
     {
         tbox_html_document *doc     = parse_html_cstr("<div><div class=\"a\">x</div><div class=\"b\">y</div></div>");
         const tbox_html_node *root  = tbox_html_document_root(doc);
@@ -788,7 +806,7 @@ int tbox_test_layout_run(void) {
             TBOX_TEST_ASSERT(first != NULL && second != NULL && first != second);
             if (first != NULL && second != NULL) {
                 double gap = second->border_box.y - (first->border_box.y + first->border_box.height);
-                TBOX_TEST_ASSERT_MSG(gap == 5.0, "a negative margin on either side must disable collapsing, falling back to the sum (10 + -5 == 5)");
+                TBOX_TEST_ASSERT_MSG(gap == 5.0, "opposite signs combine their contributions (10 + -5 == 5)");
             }
         }
 
@@ -1056,9 +1074,8 @@ int tbox_test_layout_run(void) {
         tbox_html_document_destroy(doc);
     }
 
-    /* 28: `left`/`right`/`top`/`bottom` all `auto` on an
-     * `absolute` box falls back to the containing block's own origin
-     * (the documented "no real static position" simplification). */
+    /* 28: all-auto insets use the block flow's static position, at the
+     * content edge rather than the positioned ancestor's padding edge. */
     {
         tbox_html_document *doc     = parse_html_cstr("<div class=\"outer\"><div class=\"inner\">x</div></div>");
         const tbox_html_node *root  = tbox_html_document_root(doc);
@@ -1075,8 +1092,8 @@ int tbox_test_layout_run(void) {
             const tbox_layout_box *inner_box = outer_box->first_child;
             TBOX_TEST_ASSERT(inner_box != NULL);
             if (inner_box != NULL) {
-                TBOX_TEST_ASSERT_MSG(inner_box->content_box.x == outer_box->padding_box.x, "all-AUTO offsets must fall back to the containing block's own x origin");
-                TBOX_TEST_ASSERT_MSG(inner_box->content_box.y == outer_box->padding_box.y, "all-AUTO offsets must fall back to the containing block's own y origin");
+                TBOX_TEST_ASSERT_MSG(inner_box->content_box.x == outer_box->content_box.x, "all-AUTO horizontal insets use the content edge");
+                TBOX_TEST_ASSERT_MSG(inner_box->content_box.y == outer_box->content_box.y, "all-AUTO vertical insets use the flow cursor");
             }
         }
 
@@ -3318,7 +3335,7 @@ int tbox_test_layout_run(void) {
         tbox_layout_box *table_box = tbox_layout_build(&arena, root, &table, fonts, NULL, 800.0, 600.0);
         TBOX_TEST_ASSERT(table_box != NULL);
         if (table_box != NULL) {
-            tbox_layout_box *row_box = table_box->first_child;
+            tbox_layout_box *row_box = first_table_row_box(table_box);
             TBOX_TEST_ASSERT_MSG(row_box != NULL && row_box->next_sibling == NULL, "the table must have exactly one row box");
             if (row_box != NULL) {
                 tbox_layout_box *cell1       = row_box->first_child;
@@ -3351,8 +3368,8 @@ int tbox_test_layout_run(void) {
 
         tbox_layout_box *table_box = tbox_layout_build(&arena, root, &table, fonts, NULL, 800.0, 600.0);
         TBOX_TEST_ASSERT(table_box != NULL);
-        if (table_box != NULL && table_box->first_child != NULL) {
-            tbox_layout_box *cell1       = table_box->first_child->first_child;
+        if (table_box != NULL && first_table_row_box(table_box) != NULL) {
+            tbox_layout_box *cell1       = first_table_row_box(table_box)->first_child;
             tbox_layout_box *cell2       = cell1 != NULL ? cell1->next_sibling : NULL;
             const tbox_layout_box *cell3 = cell2 != NULL ? cell2->next_sibling : NULL;
             TBOX_TEST_ASSERT(cell1 != NULL && cell2 != NULL && cell3 != NULL);
@@ -3382,7 +3399,7 @@ int tbox_test_layout_run(void) {
         tbox_layout_box *table_box = tbox_layout_build(&arena, root, &table, fonts, NULL, 800.0, 600.0);
         TBOX_TEST_ASSERT(table_box != NULL);
         if (table_box != NULL) {
-            tbox_layout_box *row1       = table_box->first_child;
+            tbox_layout_box *row1       = first_table_row_box(table_box);
             const tbox_layout_box *row2 = row1 != NULL ? row1->next_sibling : NULL;
             TBOX_TEST_ASSERT_MSG(row1 != NULL && row2 != NULL && row2->next_sibling == NULL, "the table must have exactly two row boxes");
             if (row1 != NULL && row2 != NULL) {
@@ -3415,7 +3432,7 @@ int tbox_test_layout_run(void) {
         tbox_css_cascade_source source = { sheet, TBOX_CSS_ORIGIN_AUTHOR };
         tbox_style_table table         = tbox_style_resolve_tree(&arena, root, &source, 1);
         tbox_layout_box *table_box     = tbox_layout_build(&arena, root, &table, fonts, NULL, 800.0, 600.0);
-        const tbox_layout_box *tall    = table_box != NULL ? table_box->first_child : NULL;
+        const tbox_layout_box *tall    = table_box != NULL ? first_table_row_box(table_box) : NULL;
         const tbox_layout_box *empty   = tall != NULL ? tall->next_sibling : NULL;
         const tbox_layout_box *low     = empty != NULL ? empty->next_sibling : NULL;
         TBOX_TEST_REQUIRE(tall != NULL && empty != NULL && low != NULL);
@@ -3450,9 +3467,9 @@ int tbox_test_layout_run(void) {
             TBOX_TEST_ASSERT_MSG(tbox_test_double_approx_equal(role->text_runs[0].rect.y, role->text_runs[1].rect.y), "Senior and Backend must fit on the same line");
             TBOX_TEST_ASSERT_MSG(role->text_runs[2].rect.y > role->text_runs[1].rect.y, "Engineer may wrap to the next line");
         }
-        TBOX_TEST_ASSERT(table_box != NULL && table_box->first_child != NULL);
-        if (table_box != NULL && table_box->first_child != NULL) {
-            tbox_layout_box *header = table_box->first_child;
+        TBOX_TEST_ASSERT(table_box != NULL && first_table_row_box(table_box) != NULL);
+        if (table_box != NULL && first_table_row_box(table_box) != NULL) {
+            tbox_layout_box *header = first_table_row_box(table_box);
             tbox_layout_box *years  = header->last_child;
             TBOX_TEST_ASSERT(years != NULL && years->text_run_count > 0);
             if (years != NULL && years->text_run_count > 0) {
@@ -3479,9 +3496,9 @@ int tbox_test_layout_run(void) {
         tbox_style_table table         = tbox_style_resolve_tree(&arena, root, &source, 1);
 
         tbox_layout_box *table_box = tbox_layout_build(&arena, root, &table, fonts, NULL, 800.0, 600.0);
-        TBOX_TEST_ASSERT(table_box != NULL && table_box->first_child != NULL);
-        if (table_box != NULL && table_box->first_child != NULL) {
-            tbox_layout_box *row_box     = table_box->first_child;
+        TBOX_TEST_ASSERT(table_box != NULL && first_table_row_box(table_box) != NULL);
+        if (table_box != NULL && first_table_row_box(table_box) != NULL) {
+            tbox_layout_box *row_box     = first_table_row_box(table_box);
             tbox_layout_box *cell1       = row_box->first_child;
             const tbox_layout_box *cell2 = cell1 != NULL ? cell1->next_sibling : NULL;
             TBOX_TEST_ASSERT(cell1 != NULL && cell2 != NULL);
@@ -3513,9 +3530,9 @@ int tbox_test_layout_run(void) {
         tbox_style_table table         = tbox_style_resolve_tree(&arena, root, &source, 1);
 
         tbox_layout_box *table_box = tbox_layout_build(&arena, root, &table, fonts, NULL, 800.0, 600.0);
-        TBOX_TEST_ASSERT(table_box != NULL && table_box->first_child != NULL && table_box->first_child->first_child != NULL);
-        if (table_box != NULL && table_box->first_child != NULL && table_box->first_child->first_child != NULL) {
-            const tbox_layout_box *th_box = table_box->first_child->first_child;
+        TBOX_TEST_ASSERT(table_box != NULL && first_table_row_box(table_box) != NULL && first_table_row_box(table_box)->first_child != NULL);
+        if (table_box != NULL && first_table_row_box(table_box) != NULL && first_table_row_box(table_box)->first_child != NULL) {
+            const tbox_layout_box *th_box = first_table_row_box(table_box)->first_child;
             TBOX_TEST_ASSERT_MSG(th_box->style->font_weight_bold, "<th> must be bold by default");
             TBOX_TEST_ASSERT_MSG(th_box->style->text_align == TBOX_STYLE_TEXT_ALIGN_CENTER, "<th> must be centered by default");
         }
@@ -3541,9 +3558,9 @@ int tbox_test_layout_run(void) {
         tbox_style_table table         = tbox_style_resolve_tree(&arena, root, &source, 1);
 
         tbox_layout_box *table_box = tbox_layout_build(&arena, root, &table, fonts, NULL, 800.0, 600.0);
-        TBOX_TEST_ASSERT(table_box != NULL && table_box->first_child != NULL && table_box->first_child->first_child != NULL);
-        if (table_box != NULL && table_box->first_child != NULL && table_box->first_child->first_child != NULL) {
-            const tbox_layout_box *td_box = table_box->first_child->first_child;
+        TBOX_TEST_ASSERT(table_box != NULL && first_table_row_box(table_box) != NULL && first_table_row_box(table_box)->first_child != NULL);
+        if (table_box != NULL && first_table_row_box(table_box) != NULL && first_table_row_box(table_box)->first_child != NULL) {
+            const tbox_layout_box *td_box = first_table_row_box(table_box)->first_child;
             TBOX_TEST_ASSERT_MSG(td_box->text_run_count == 2, "a <td> with a <b> child must produce two runs, exactly like the same markup inside a <p>");
             if (td_box->text_run_count == 2) {
                 TBOX_TEST_ASSERT(string_view_equal_cstr(td_box->text_runs[0].text, "Texto"));
@@ -3586,7 +3603,8 @@ int tbox_test_layout_run(void) {
         tbox_style_table table         = tbox_style_resolve_tree(&arena, root, &source, 1);
 
         const tbox_layout_box *table_box = tbox_layout_build(&arena, root, &table, fonts, NULL, 800.0, 600.0);
-        TBOX_TEST_ASSERT_MSG(table_box != NULL && table_box->first_child == NULL, "a table with only empty rows (no cells anywhere) must produce zero row boxes, never crash");
+        const tbox_layout_box *row = first_table_row_box(table_box);
+        TBOX_TEST_ASSERT_MSG(row != NULL && row->first_child == NULL && row->next_sibling == NULL, "an empty row in the implicit tbody must have no cell boxes");
 
         tbox_arena_destroy(&arena);
         tbox_css_stylesheet_destroy(sheet);
@@ -3703,7 +3721,7 @@ int tbox_test_layout_run(void) {
         tbox_html_document_destroy(doc);
     }
 
-    /* Direct rows remain direct DOM children and align with explicit groups. */
+    /* Rows with omitted sections gain tbody and align with explicit groups. */
     {
         tbox_html_document *doc      = parse_html_cstr("<table><colgroup id='group' span='2'></colgroup>"
                                                        "<tr><td id='a'>A</td><td>A2</td></tr>"
@@ -3711,7 +3729,9 @@ int tbox_test_layout_run(void) {
                                                        "<tr><td id='c'>C</td><td>C2</td></tr></table>");
         const tbox_html_node *root   = tbox_html_document_root(doc);
         const tbox_html_node *a_node = find_html_id(root, "a");
-        TBOX_TEST_ASSERT(a_node != NULL && a_node->parent != NULL && a_node->parent->parent != NULL && tbox_string_view_equal_cstr(a_node->parent->parent->element.tag_name, "table"));
+        TBOX_TEST_ASSERT(a_node != NULL && a_node->parent != NULL && a_node->parent->parent != NULL &&
+            tbox_string_view_equal_cstr(a_node->parent->parent->element.tag_name, "tbody") &&
+            a_node->parent->parent->parent == root->first_child);
         tbox_css_stylesheet *sheet     = parse_css_cstr("#group { width: 80px; background-color: yellow; }");
         tbox_arena arena               = tbox_arena_create(0);
         tbox_css_cascade_source source = { sheet, TBOX_CSS_ORIGIN_AUTHOR };
@@ -4529,6 +4549,10 @@ int tbox_test_layout_run(void) {
         tbox_html_document_destroy(doc);
     }
 
+    failures += tbox_test_flow_run(fonts);
+    failures += tbox_test_inline_breaks_run(fonts);
+    failures += tbox_test_positioned_run(fonts);
+    failures += tbox_test_table_flow_run(fonts);
     failures += tbox_test_multicol_run(fonts);
     failures += tbox_test_motion_layout_run(fonts);
     failures += tbox_test_writing_mode_run(fonts);

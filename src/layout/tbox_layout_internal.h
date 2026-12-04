@@ -2,16 +2,24 @@
 #define TBOX_LAYOUT_INTERNAL_H
 
 #include "base/tbox_arena.h"
+#include "base/tbox_grapheme.h"
 #include "base/tbox_string.h"
 #include "base/tbox_vector.h"
 #include "font/tbox_font_measure.h"
 #include "html_parser/tbox_html_entities.h"
 #include "layout/tbox_layout_bidi.h"
+#include "layout/tbox_layout_unsupported.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <tbox/image.h>
 #include <tbox/layout.h>
+
+void tbox_layout_scroll_extents(tbox_layout_box *box);
+bool tbox_layout_scroll_captures(const tbox_layout_box *root, const tbox_layout_box *box);
+void tbox_layout_quirks_fill(tbox_layout_box *root, tbox_rect viewport);
+void tbox_layout_translate_box(tbox_layout_box *box, double dx, double dy);
+void tbox_layout_scroll_content(tbox_layout_box *box, double dx, double dy);
 
 typedef struct tbox_layout_containing_block {
     double x;
@@ -39,6 +47,11 @@ typedef struct tbox_layout_premeasured {
     tbox_vector words;       /* tbox_layout_word, in the caller's scratch */
 } tbox_layout_premeasured;
 
+typedef struct tbox_layout_cell_measure {
+    const tbox_html_node *node;
+    double content_height; /* intrinsic flow height, before CSS cell minimum */
+} tbox_layout_cell_measure;
+
 typedef struct tbox_layout_positioned_context {
     tbox_rect nearest_ancestor;
     tbox_rect viewport;
@@ -46,7 +59,16 @@ typedef struct tbox_layout_positioned_context {
     /* Words already collected for one text box below (NULL for none);
      * only that box uses them, see tbox_layout_premeasured. */
     const tbox_layout_premeasured *premeasured;
+    double quirks_height;
+    bool quirks_height_definite;
+    tbox_layout_cell_measure *cell_measure; /* synchronous result for node only */
 } tbox_layout_positioned_context;
+
+tbox_layout_containing_block tbox_layout_quirks_height_basis(const tbox_html_node *node, const tbox_style *style,
+    tbox_layout_containing_block container, tbox_layout_positioned_context context);
+void tbox_layout_quirks_height_context(const tbox_html_node *node, const tbox_style *style,
+    double height, bool definite, tbox_layout_positioned_context *context);
+bool tbox_layout_quirks_empty_table(const tbox_html_node *node, const tbox_style *style, const tbox_style_table *styles);
 
 double tbox_layout_svg_auto_width(const tbox_html_node *node, const tbox_style *style, double vertical_edges);
 double tbox_layout_svg_height(const tbox_html_node *node, const tbox_style *style, tbox_layout_containing_block container, double width, double vertical_edges);
@@ -66,6 +88,7 @@ typedef struct tbox_layout_forced_size {
 
 typedef struct tbox_layout_word {
     tbox_string_view text;
+    const unsigned char *grapheme_boundaries; /* text.size + 1; NULL = local UAX #29 */
     const tbox_font_face *face;
     /* the SAME tbox_style that already decided `face` above (and
      * ultimately becomes tbox_layout_text_run.style once this word is
@@ -95,6 +118,7 @@ typedef struct tbox_layout_word {
      * tbox_raster_image). */
     const tbox_image *image;
     double image_height;
+    bool inline_html_image; /* native img, for quirks cell min-content only */
 
     /* true for an entry pushed by tbox_layout_push_hard_break --
      * a forced line break (<br>, or the boundary between two physical
@@ -114,6 +138,7 @@ typedef struct tbox_layout_word {
      * box size and `atomic_ascent` its baseline, measured from the margin
      * box top. NULL for every other word. */
     struct tbox_layout_box *atomic;
+    bool positioned; /* zero-size anchor; atomic is temporary, never painted */
     double atomic_ascent;
     const tbox_html_node *atomic_node; /* the inline-block element, for a rebuild in place */
     double atomic_containing_width;    /* the width it was built against */
@@ -129,6 +154,9 @@ typedef struct tbox_layout_word {
      * before it: a piece after a soft hyphen, a hyphen or a slash. Lets
      * min-content split there too. */
     bool break_before;
+    bool explicit_break_before; /* a wbr opportunity; no inserted character */
+    bool empty_inline; /* no text, but horizontal edges keep a fragment */
+    bool empty_inline_zero_height; /* quirks/limited-quirks without inline padding/border */
     /* A float met inside the inline content: its box, already built,
      * placed by tbox_layout_break_lines when the line reaches it. Takes
      * no room on the line (width 0). NULL for every other word. */
@@ -150,6 +178,7 @@ typedef struct tbox_layout_word_bidi {
     uint8_t level;           /* of the whole word (an image or inline-block: of its U+FFFC) */
     uint8_t gap_level;       /* of the space before it */
     uint8_t paragraph_level;
+    uint8_t inline_base; /* plaintext neutral paragraphs inherit alignment */
 } tbox_layout_word_bidi;
 
 /* A half-open range [start, end) into a tbox_layout_word array, one greedy
@@ -194,11 +223,48 @@ typedef struct tbox_layout_line_space {
 typedef struct tbox_layout_inline_state {
     bool has_content;    /* a word was pushed since the start or the last hard break */
     bool trailing_space; /* the source text since that word ended in whitespace */
+    double space_width; /* first collapsed space keeps its source style */
+    bool explicit_break;
 } tbox_layout_inline_state;
 
 typedef struct tbox_layout_intrinsic {
     double min, max;
 } tbox_layout_intrinsic;
+
+typedef struct tbox_layout_margin_strut {
+    double positive, negative;
+} tbox_layout_margin_strut;
+
+typedef struct tbox_layout_margin_result {
+    tbox_layout_margin_strut before, after;
+    bool allow_before, allow_after, through;
+    bool clearance, minimum;
+} tbox_layout_margin_result;
+
+typedef struct tbox_layout_inline_split {
+    tbox_html_node *root;
+    tbox_style_table styles;
+    tbox_vector nodes; /* private copy/source pairs, frame arena */
+} tbox_layout_inline_split;
+
+bool tbox_layout_split_inline_blocks(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_layout_inline_split *out);
+bool tbox_layout_has_inline_blocks(const tbox_html_node *node, const tbox_style_table *styles);
+void tbox_layout_restore_inline_nodes(tbox_layout_box *box, const tbox_layout_inline_split *split);
+
+typedef struct tbox_layout_table_fixup {
+    tbox_html_node *root;
+    tbox_style_table styles;
+    tbox_vector copies;
+    size_t *identity_slots;
+    size_t identity_mask;
+} tbox_layout_table_fixup;
+
+bool tbox_layout_fixup_tables(tbox_arena *arena, const tbox_html_node *root, const tbox_style_table *styles, tbox_layout_table_fixup *out);
+void tbox_layout_restore_table_nodes(tbox_layout_box *box, const tbox_layout_table_fixup *fixup);
+
+tbox_layout_margin_strut tbox_layout_margin_make(double value);
+tbox_layout_margin_strut tbox_layout_margin_join(tbox_layout_margin_strut a, tbox_layout_margin_strut b);
+double tbox_layout_margin_value(tbox_layout_margin_strut value);
 
 typedef struct tbox_layout_classification {
     bool text, image, table, table_row, flex, grid;
@@ -232,7 +298,7 @@ double tbox_layout_inline_edge(const tbox_layout_word *word, bool left, bool ele
 bool tbox_layout_inline_first(const tbox_layout_word *words, size_t index);
 bool tbox_layout_inline_last(const tbox_layout_word *words, size_t count, size_t index);
 void tbox_layout_inline_edges(const tbox_layout_word *words, size_t count, size_t index, size_t start, size_t end, double width, double edges[2]);
-void tbox_layout_break_lines(const tbox_layout_word *words, size_t word_count, double available_width, double first_line_indent, bool no_wrap, bool indent_each_line, const tbox_font_face *block_face, const tbox_layout_line_space *space, tbox_vector *lines);
+void tbox_layout_break_lines(const tbox_layout_word *words, size_t word_count, double available_width, double first_line_indent, bool no_wrap, bool indent_each_line, const tbox_style *block_style, const tbox_font_face *block_face, bool include_strut, const tbox_layout_line_space *space, tbox_vector *lines);
 
 /* Floats (tbox_layout_float.c). */
 tbox_layout_floats *tbox_layout_floats_create(tbox_arena *arena);
@@ -253,9 +319,10 @@ bool tbox_layout_is_checkbox(const tbox_html_node *node);
 /* `<input type=color>`. */
 bool tbox_layout_is_color_input(const tbox_html_node *node);
 void tbox_layout_build_checkbox_checkmark(tbox_arena *arena, const tbox_html_node *node, const tbox_style *style, tbox_font_face_cache *fonts, tbox_layout_box *box);
-double tbox_layout_build_children(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_containing_block children_container, double start_y, tbox_layout_box *parent_box, tbox_layout_positioned_context positioned_context, const tbox_style *container_style);
+double tbox_layout_build_children(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_containing_block children_container, double start_y, tbox_layout_box *parent_box, tbox_layout_positioned_context positioned_context, const tbox_style *container_style, tbox_layout_margin_result *margins);
 tbox_layout_box *tbox_layout_build_element(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_containing_block container, double cursor_y, tbox_layout_positioned_context positioned_context, const double *row_column_widths, size_t row_column_count);
 tbox_layout_box *tbox_layout_build_element_sized(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_containing_block container, double cursor_y, tbox_layout_positioned_context positioned_context, const double *row_column_widths, size_t row_column_count, const tbox_layout_forced_size *forced);
+tbox_layout_box *tbox_layout_build_element_margins(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_containing_block container, double cursor_y, tbox_layout_positioned_context positioned_context, const double *row_column_widths, size_t row_column_count, const tbox_layout_forced_size *forced, tbox_layout_margin_result *out);
 bool tbox_layout_is_multicol(const tbox_style *style);
 double tbox_layout_build_multicol(tbox_arena *arena, const tbox_html_node *node, const tbox_style *style, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_containing_block container, tbox_layout_box *box, tbox_layout_positioned_context context);
 double tbox_layout_build_flex(tbox_arena *arena, const tbox_html_node *node, const tbox_style *style, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double content_x, double content_y, double content_width, double content_height, bool height_definite, double min_height, double max_height, tbox_layout_box *box, tbox_layout_positioned_context context);
@@ -263,7 +330,7 @@ double tbox_layout_build_grid(tbox_arena *arena, const tbox_html_node *node, con
 /* The runs of one line, appended to `runs`; their glyphs and texts are kept
  * in `arena`, the work in between (shaping, each run's glyphs while it
  * grows) goes in `scratch`. */
-double tbox_layout_build_line_runs(tbox_arena *arena, tbox_arena *scratch, const tbox_layout_word *words, const tbox_layout_word_bidi *bidi, const tbox_layout_line *line, double line_y, double content_x, double available_width, size_t word_count, const tbox_font_face *block_face, double justify_gap, tbox_vector *runs);
+double tbox_layout_build_line_runs(tbox_arena *arena, tbox_arena *scratch, const tbox_layout_word *words, const tbox_layout_word_bidi *bidi, const tbox_layout_line *line, double line_y, double content_x, double available_width, size_t word_count, const tbox_font_face *block_face, double justify_gap, tbox_vector *runs, tbox_vector *maps);
 /* Bidi (src/layout/tbox_layout_bidi.c, docs/09-texto-e-fontes.md "Texto
  * bidirecional"). mark_bidi wraps the words pushed since `first` (one
  * inline element's) in its `unicode-bidi` formatting characters. */
@@ -276,8 +343,12 @@ double tbox_layout_build_bidi_line_runs(tbox_arena *arena, const tbox_layout_wor
 void tbox_layout_push_run(tbox_arena *arena, tbox_vector *runs, const tbox_layout_line *line, double line_y, double content_x, const tbox_font_face *block_face, double start_x, double end_x, const tbox_font_face *face, const tbox_style *style, const tbox_image *image, double image_height, tbox_string_view text, const tbox_vector *glyphs);
 double tbox_layout_append_glyphs(tbox_arena *arena, tbox_vector *glyphs, const tbox_font_face *face, tbox_string_view text, double letter_spacing, tbox_font_direction direction, double x, size_t cluster_base);
 double tbox_layout_atomic_top(const tbox_style *style, const tbox_font_face *face, double ascent, double height, const tbox_layout_line *line, double line_y, const tbox_font_face *block_face);
-double tbox_layout_build_table_children(tbox_arena *arena, const tbox_html_node *table_node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double content_x, double content_y, double *content_width, tbox_layout_box *table_box, tbox_layout_positioned_context positioned_context);
-double tbox_layout_build_table_extended(tbox_arena *arena, const tbox_html_node *table, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double x, double y, double *table_width, tbox_layout_box *table_box, tbox_layout_positioned_context positioned_context);
+typedef struct tbox_layout_table_geometry {
+    double minimum_width, minimum_height;
+    double edges[4]; /* top, right, bottom, left: padding plus border */
+    double caption_before, caption_after; /* output: wrapper space outside the grid */
+} tbox_layout_table_geometry;
+double tbox_layout_build_table_extended(tbox_arena *arena, const tbox_html_node *table, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double x, double y, double *table_width, tbox_layout_table_geometry *geometry, tbox_layout_box *table_box, tbox_layout_positioned_context positioned_context);
 double tbox_layout_build_table_row_children(tbox_arena *arena, const tbox_html_node *row_node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double content_x, double content_y, const double *column_widths, size_t column_count, tbox_layout_box *row_box, tbox_layout_positioned_context positioned_context);
 /* Block size of the scratch arena tbox_layout_build_text_runs and the
  * intrinsic sizes open for one box's words, lines and runs; a cell of a
@@ -286,10 +357,11 @@ double tbox_layout_build_table_row_children(tbox_arena *arena, const tbox_html_n
 double tbox_layout_build_text_runs(tbox_arena *arena, const tbox_html_node *node, const tbox_html_node *first_sibling, const tbox_html_node *end_exclusive, const tbox_style *style, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double content_x, double content_y, double available_width, tbox_layout_box *box, const tbox_layout_positioned_context *context, const tbox_html_node *marker_node, const tbox_style *marker_style);
 void tbox_layout_collect_preformatted_words(tbox_arena *arena, const tbox_html_node *node, const tbox_style *style, tbox_font_face_cache *fonts, tbox_vector *words);
 void tbox_layout_collect_words(tbox_arena *arena, const tbox_html_node *first_sibling, const tbox_html_node *end_exclusive, const tbox_style *style, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, tbox_vector *words);
-void tbox_layout_collect_words_in(tbox_arena *arena, const tbox_html_node *first_sibling, const tbox_html_node *end_exclusive, const tbox_style *style, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, bool inside_inline, bool measure_only, tbox_layout_inline_state *state, tbox_vector *words);
+void tbox_layout_collect_words_in(tbox_arena *arena, const tbox_html_node *first_sibling, const tbox_html_node *end_exclusive, const tbox_style *style, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, bool inside_inline, bool measure_only, tbox_layout_inline_state *state, tbox_vector *words, const tbox_layout_positioned_context *inherited);
 double tbox_layout_constrain_height(const tbox_style *style, double height, double base, bool base_definite, double edges);
+double tbox_layout_constrain_height_box(const tbox_style *style, double height, double base, bool base_definite, double edges, bool border_box);
 double tbox_layout_constrain_width(const tbox_style *style, double width, double base, double edges);
-void tbox_layout_ellipsize_line(tbox_arena *arena, tbox_vector *runs, size_t first, double content_x, double available_width, const tbox_style *style, const tbox_font_face *face, const tbox_layout_line *line, double line_y, bool force);
+void tbox_layout_ellipsize_line(tbox_arena *arena, tbox_vector *runs, const tbox_vector *maps, size_t first, double content_x, double available_width, const tbox_style *style, const tbox_font_face *face, const tbox_layout_line *line, double line_y, bool force);
 bool tbox_layout_has_escaping_positioned(const tbox_html_node *node, const tbox_style_table *styles, bool contained);
 const tbox_html_node *tbox_layout_inline_run_end(const tbox_html_node *run_start, const tbox_style_table *styles);
 bool tbox_layout_input_is_text_tag(const tbox_html_node *node);
@@ -309,9 +381,11 @@ bool tbox_layout_is_text_tag(const tbox_html_node *node);
 bool tbox_layout_is_text_box(const tbox_html_node *node, const tbox_style *style);
 bool tbox_layout_is_inline_box(const tbox_html_node *node, const tbox_style *style, const tbox_style_table *styles);
 bool tbox_layout_is_textarea(const tbox_html_node *node);
-tbox_layout_intrinsic tbox_layout_measure_words(const tbox_layout_word *words, size_t count, bool no_wrap);
+tbox_layout_intrinsic tbox_layout_measure_words(tbox_vector *words, bool no_wrap);
+void tbox_layout_prepare_graphemes(tbox_vector *words);
+size_t tbox_layout_word_next_grapheme(const tbox_layout_word *word, size_t at);
 tbox_layout_word *tbox_layout_new_word(tbox_vector *words);
-void tbox_layout_push_atomic_word(tbox_arena *arena, const tbox_html_node *node, const tbox_style *node_style, const tbox_font_face *context_face, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, bool measure_only, tbox_vector *words);
+void tbox_layout_push_atomic_word(tbox_arena *arena, const tbox_html_node *node, const tbox_style *node_style, const tbox_font_face *context_face, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, bool measure_only, tbox_vector *words, const tbox_layout_positioned_context *inherited);
 void tbox_layout_push_hard_break(tbox_vector *words, const tbox_font_face *face, const tbox_style *style);
 void tbox_layout_push_image_word(tbox_arena *arena, const tbox_html_node *img_node, const tbox_style *img_style, const tbox_font_face *context_face, tbox_image_cache *images, double containing_width, tbox_vector *words);
 void tbox_layout_append_outside_marker(tbox_arena *arena, const tbox_html_node *node, const tbox_style *style, tbox_font_face_cache *fonts, tbox_image_cache *images, double content_x, double line_y, const tbox_layout_line *first_line, tbox_vector *runs);
@@ -327,9 +401,12 @@ double tbox_layout_hang_first(const tbox_layout_word *word);
 double tbox_layout_hang_end(const tbox_layout_word *word, bool last, bool overflow);
 double tbox_layout_style_line_height(const tbox_style *style, const tbox_font_face *face);
 const tbox_style *tbox_layout_style_or_default(const tbox_style_table *styles, const tbox_html_node *node);
-bool tbox_layout_table_cell_node(const tbox_html_node *node);
-bool tbox_layout_table_extended(const tbox_html_node *table, const tbox_style_table *styles);
-double tbox_layout_table_longest_word(const tbox_font_face *face, tbox_string_view text, double letter_spacing);
+tbox_style_display tbox_layout_table_role(const tbox_html_node *node, const tbox_style *style);
+bool tbox_layout_display_inline(tbox_style_display display);
+bool tbox_layout_static_block(const tbox_style *style);
+bool tbox_layout_table_cell(const tbox_html_node *node, const tbox_style *style);
+bool tbox_layout_table_root(const tbox_html_node *node, const tbox_style *style);
+bool tbox_layout_table_first_baseline(const tbox_layout_box *box, double *baseline);
 void tbox_layout_table_shift_y(tbox_layout_box *box, double amount);
 /* Whether `node` is an element named `name` (a literal, whose strlen the
  * compiler folds): inline, since layout asks it for every box, often
@@ -342,6 +419,12 @@ unsigned tbox_layout_textarea_size(const tbox_html_node *node, const char *name,
 tbox_string_view tbox_layout_expand_tabs(tbox_arena *arena, tbox_string_view text, const tbox_style *style, const tbox_font_face *face);
 tbox_string_view tbox_layout_transform_text(tbox_arena *arena, tbox_string_view text, tbox_style_text_transform transform);
 void tbox_layout_translate(tbox_layout_box *box, double dx, double dy);
+void tbox_layout_translate_contained(tbox_layout_box *box, double dx, double dy);
+double tbox_layout_absolute_axis(const tbox_style *style, bool horizontal, bool rtl, double origin, double size, double border_size, double *margin_start, double *margin_end);
+bool tbox_layout_containing_direction(const tbox_html_node *node, const tbox_style *style, const tbox_style_table *styles);
+void tbox_layout_block_margins(const tbox_style *style, bool rtl, double available, double border_width, double *left, double *right);
+void tbox_layout_finalize_positioned(tbox_arena *arena, tbox_layout_box *box, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_rect viewport);
+tbox_layout_box *tbox_layout_build_positioned(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_positioned_context context, tbox_rect static_area, bool rtl);
 /* Vertical writing modes (tbox_layout_writing.c). */
 bool tbox_layout_frame_change(const tbox_style *style);
 /* `physical` (in screen terms) turned into `frame`'s coordinates. */

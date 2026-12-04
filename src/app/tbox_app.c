@@ -675,7 +675,7 @@ static void tbox_app_wait_impl(tbox_app *app, int32_t max_wait_ms) {
                 dirty = true;
             break;
         case TBOX_INPUT_POINTER_SCROLL:
-            if (tbox_context_scroll(app->ctx, event.data.scroll.x, event.data.scroll.y, event.data.scroll.delta_y))
+            if (tbox_context_scroll_axes(app->ctx, event.data.scroll.x, event.data.scroll.y, event.data.scroll.delta_x, event.data.scroll.delta_y))
                 dirty = true;
             break;
         case TBOX_INPUT_KEY:

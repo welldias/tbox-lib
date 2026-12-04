@@ -8,10 +8,9 @@
  * `max` is its widest line when nothing wraps except at forced breaks,
  * `min` its widest unbreakable piece (a word, an image, a nested fixed or
  * min-content width). `overflow-wrap: anywhere` can reduce that piece to
- * its widest codepoint. Used for inline-block shrink-to-fit and flex base
+ * its widest grapheme. Used for inline-block shrink-to-fit and flex base
  * sizes. Approximations: percentages (widths, padding, margins, min/max)
- * count as 0, `word-break: break-all` still measures whole words, and a
- * table sums its widest row's cells. */
+ * count as 0, and a table sums its widest row's cells. */
 
 tbox_layout_intrinsic tbox_layout_intrinsic_outer(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images);
 bool tbox_layout_tag(const tbox_html_node *node, const char *name);
@@ -20,38 +19,53 @@ bool tbox_layout_tag(const tbox_html_node *node, const char *name);
  * piece stays unbreakable across words glued without a space, except
  * where the glued word is a break opportunity (break_before). `no_wrap`
  * (nowrap/pre text) makes every line unbreakable. */
-tbox_layout_intrinsic tbox_layout_measure_words(const tbox_layout_word *words, size_t count, bool no_wrap) {
+static tbox_layout_intrinsic tbox_layout_measure_words_in(tbox_vector *sequence, bool no_wrap, bool glue_images) {
+    tbox_layout_prepare_graphemes(sequence);
+    const tbox_layout_word *words = sequence->data;
+    size_t count = sequence->length;
     tbox_layout_intrinsic result = { 0.0, 0.0 };
     double line = 0.0, piece = 0.0;
     bool line_start = true;
+    bool previous_image = false;
     for (size_t i = 0; i < count; i++) {
         const tbox_layout_word *word = &words[i];
+        if (word->positioned) continue;
         if (word->hard_break) {
             line = piece = 0.0;
             line_start   = true;
+            previous_image = false;
             continue;
         }
         double space     = line_start ? 0.0 : word->space_width;
         double min_width = word->has_min_width ? word->min_width : word->width;
-        bool anywhere = !no_wrap && word->style != NULL && (word->style->overflow_wrap_anywhere || word->style->line_break_anywhere) &&
+        double left_edge = tbox_layout_inline_edge(word, true, tbox_layout_inline_first(words, i), 0.0);
+        double right_edge = tbox_layout_inline_edge(word, false, tbox_layout_inline_last(words, count, i), 0.0);
+        double edges = left_edge + right_edge;
+        bool anywhere = !no_wrap && word->style != NULL && (word->style->overflow_wrap_anywhere || word->style->line_break_anywhere || word->style->word_break_all) &&
                         word->image == NULL && word->atomic == NULL &&
                         word->face != NULL && word->text.size > 0;
+        min_width += edges;
+        line += space + word->width + edges;
+        bool image_boundary = glue_images && (previous_image || word->inline_html_image) && !word->explicit_break_before;
         if (anywhere) {
-            min_width = 0.0;
             for (size_t start = 0; start < word->text.size;) {
-                size_t end = tbox_utf8_next(word->text.data, word->text.size, start);
+                size_t end = tbox_layout_word_next_grapheme(word, start);
                 double width = tbox_font_measure_text_spaced(word->face,
                     tbox_string_view_make(word->text.data + start, end - start), word->style->letter_spacing);
-                if (width > min_width) min_width = width;
+                if (start == 0) width += left_edge;
+                if (end == word->text.size) width += right_edge;
+                bool continuation = start == 0 && word->grapheme_boundaries != NULL && !word->grapheme_boundaries[0];
+                if (start == 0 && !line_start && (image_boundary || continuation)) piece += space + width;
+                else piece = width;
+                if (piece > result.min) result.min = piece;
                 start = end;
             }
-        }
-        line += space + word->width;
-        if (no_wrap || (!anywhere && !line_start && word->no_space_before && !word->break_before))
+        } else if (no_wrap || (!line_start && (image_boundary || (word->no_space_before && !word->break_before))))
             piece += space + min_width;
         else
             piece = min_width;
         line_start = false;
+        previous_image = word->inline_html_image;
         if (line > result.max)
             result.max = line;
         if (piece > result.min)
@@ -60,6 +74,10 @@ tbox_layout_intrinsic tbox_layout_measure_words(const tbox_layout_word *words, s
     if (result.min > result.max)
         result.max = result.min;
     return result;
+}
+
+tbox_layout_intrinsic tbox_layout_measure_words(tbox_vector *words, bool no_wrap) {
+    return tbox_layout_measure_words_in(words, no_wrap, false);
 }
 
 static double tbox_layout_px_or_zero(tbox_style_length length) {
@@ -75,6 +93,8 @@ static bool tbox_layout_words_width_free(const tbox_vector *words) {
          * its box (measure_only). */
         if (word->has_min_width || word->atomic != NULL || word->atomic_node != NULL || word->floating != NULL || word->image != NULL)
             return false;
+        if (word->empty_inline && (word->style->padding[1].kind == TBOX_STYLE_LENGTH_PERCENT || word->style->padding[3].kind == TBOX_STYLE_LENGTH_PERCENT))
+            return false; /* quirks line-height depends on the resolved padding */
     }
     return true;
 }
@@ -86,11 +106,24 @@ tbox_layout_intrinsic tbox_layout_intrinsic_content(tbox_arena *arena, const tbo
 tbox_layout_intrinsic tbox_layout_intrinsic_content_keep(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, tbox_layout_premeasured *kept) {
     tbox_layout_intrinsic result = { 0.0, 0.0 };
     const tbox_style *style      = tbox_layout_style_or_default(styles, node);
+    bool glue_images = tbox_layout_table_cell(node, style) && style->width.kind == TBOX_STYLE_LENGTH_AUTO &&
+        tbox_html_document_compat_mode(node->owner_document) == TBOX_HTML_QUIRKS;
     /* `container-type: size`/`inline-size`: inline-size containment, the
      * content doesn't size the box in the inline axis. */
     if (style->container_type != TBOX_CSS_CONTAINER_NORMAL)
         return result;
     const tbox_font_face *face   = tbox_layout_style_face(fonts, style);
+
+    const char *unsupported = tbox_layout_unsupported_message(node);
+    if (unsupported != NULL) {
+        tbox_arena scratch = tbox_arena_create(TBOX_LAYOUT_SCRATCH_BLOCK);
+        tbox_vector words;
+        tbox_vector_init(&words, &scratch, sizeof(tbox_layout_word), 0);
+        tbox_layout_push_text_words(arena, &words, tbox_string_view_from_cstr(unsupported), face, style);
+        result = tbox_layout_measure_words(&words, tbox_layout_white_space_nowrap(style));
+        tbox_arena_destroy(&scratch);
+        return result;
+    }
 
     if (tbox_layout_tag(node, "ruby")) {
         result.min = result.max = tbox_layout_ruby_intrinsic_width(arena, node, styles, fonts);
@@ -117,7 +150,7 @@ tbox_layout_intrinsic tbox_layout_intrinsic_content_keep(tbox_arena *arena, cons
             result.min = result.max = tbox_layout_textarea_size(node, "cols", 20) * tbox_font_measure_text(face, tbox_string_view_make("0", 1));
         return result;
     }
-    if (tbox_layout_tag(node, "tr")) {
+    if (tbox_layout_table_role(node, style) == TBOX_STYLE_DISPLAY_TABLE_ROW) {
         for (const tbox_html_node *cell = node->first_child; cell != NULL; cell = cell->next_sibling) {
             if (cell->type != TBOX_HTML_NODE_ELEMENT)
                 continue;
@@ -148,10 +181,10 @@ tbox_layout_intrinsic tbox_layout_intrinsic_content_keep(tbox_arena *arena, cons
                 tbox_arena scratch = tbox_arena_create(TBOX_LAYOUT_SCRATCH_BLOCK);
                 tbox_vector words;
                 tbox_vector_init(&words, &scratch, sizeof(tbox_layout_word), 0);
-                tbox_layout_inline_state state = { false, false };
-                tbox_layout_collect_words_in(arena, child, end, style, styles, fonts, images, 0.0, false, true, &state, &words);
+                tbox_layout_inline_state state = {0};
+                tbox_layout_collect_words_in(arena, child, end, style, styles, fonts, images, 0.0, false, true, &state, &words, NULL);
                 if (words.length > 0) {
-                    contribution = tbox_layout_measure_words((const tbox_layout_word *)words.data, words.length, tbox_layout_white_space_nowrap(style));
+                    contribution = tbox_layout_measure_words(&words, tbox_layout_white_space_nowrap(style));
                     is_item      = true;
                 }
                 tbox_arena_destroy(&scratch);
@@ -201,10 +234,10 @@ tbox_layout_intrinsic tbox_layout_intrinsic_content_keep(tbox_arena *arena, cons
             tbox_layout_collect_preformatted_words(arena, node, style, fonts, words);
         } else {
             tbox_layout_push_list_marker(arena, node, style, fonts, images, words);
-            tbox_layout_inline_state state = { false, false };
-            tbox_layout_collect_words_in(arena, node->first_child, NULL, style, styles, fonts, images, 0.0, false, true, &state, words);
+            tbox_layout_inline_state state = {0};
+            tbox_layout_collect_words_in(arena, node->first_child, NULL, style, styles, fonts, images, 0.0, false, true, &state, words, NULL);
         }
-        tbox_layout_intrinsic measured = tbox_layout_measure_words((const tbox_layout_word *)words->data, words->length, is_pre || tbox_layout_white_space_nowrap(style));
+        tbox_layout_intrinsic measured = tbox_layout_measure_words_in(words, is_pre || tbox_layout_white_space_nowrap(style), glue_images);
         if (keep && tbox_layout_words_width_free(words)) {
             kept->node  = node;
             kept->style = style;
@@ -225,9 +258,9 @@ tbox_layout_intrinsic tbox_layout_intrinsic_content_keep(tbox_arena *arena, cons
             tbox_arena scratch = tbox_arena_create(TBOX_LAYOUT_SCRATCH_BLOCK);
             tbox_vector words;
             tbox_vector_init(&words, &scratch, sizeof(tbox_layout_word), 0);
-            tbox_layout_inline_state state = { false, false };
-            tbox_layout_collect_words_in(arena, child, run_end, style, styles, fonts, images, 0.0, false, true, &state, &words);
-            tbox_layout_intrinsic run = tbox_layout_measure_words((const tbox_layout_word *)words.data, words.length, tbox_layout_white_space_nowrap(style));
+            tbox_layout_inline_state state = {0};
+            tbox_layout_collect_words_in(arena, child, run_end, style, styles, fonts, images, 0.0, false, true, &state, &words, NULL);
+            tbox_layout_intrinsic run = tbox_layout_measure_words_in(&words, tbox_layout_white_space_nowrap(style), glue_images);
             tbox_arena_destroy(&scratch);
             if (run.min > result.min)
                 result.min = run.min;
@@ -263,7 +296,7 @@ tbox_layout_intrinsic tbox_layout_intrinsic_outer(tbox_arena *arena, const tbox_
     if (tbox_layout_frame_change(style) && style->width.kind != TBOX_STYLE_LENGTH_PX) {
         tbox_layout_containing_block container = { 0.0, 0.0, 0.0, 0.0, false };
         tbox_rect none                         = { 0.0, 0.0, 0.0, 0.0 };
-        tbox_layout_positioned_context context = { none, none, NULL, NULL };
+        tbox_layout_positioned_context context = { .nearest_ancestor = none, .viewport = none };
         tbox_layout_box *box = tbox_layout_build_orthogonal(arena, node, styles, fonts, images, container, 0.0, context, NULL);
         if (box != NULL)
             result.min = result.max = box->margin_box.width;
@@ -324,7 +357,7 @@ static void tbox_layout_last_baseline(const tbox_layout_box *box, double *best_y
  * origin (tbox_layout_build_line_runs moves it onto its line afterwards);
  * absolute/fixed descendants whose containing block lies outside it are not
  * supported and resolve against that provisional origin. */
-void tbox_layout_push_atomic_word(tbox_arena *arena, const tbox_html_node *node, const tbox_style *node_style, const tbox_font_face *context_face, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, bool measure_only, tbox_vector *words) {
+void tbox_layout_push_atomic_word(tbox_arena *arena, const tbox_html_node *node, const tbox_style *node_style, const tbox_font_face *context_face, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, bool measure_only, tbox_vector *words, const tbox_layout_positioned_context *inherited) {
     tbox_layout_intrinsic outer = tbox_layout_intrinsic_outer(arena, node, styles, fonts, images);
     tbox_layout_word *word      = tbox_layout_new_word(words);
     word->face                  = context_face;
@@ -333,6 +366,7 @@ void tbox_layout_push_atomic_word(tbox_arena *arena, const tbox_html_node *node,
     word->has_min_width         = true;
     word->min_width             = outer.min;
     word->width                 = outer.max;
+    word->atomic_node           = node;
     if (measure_only)
         return;
 
@@ -350,7 +384,8 @@ void tbox_layout_push_atomic_word(tbox_arena *arena, const tbox_html_node *node,
     }
     tbox_layout_containing_block container = { 0.0, 0.0, containing_width, 0.0, false };
     tbox_rect origin                       = { 0.0, 0.0, containing_width, 0.0 };
-    tbox_layout_positioned_context context = { origin, origin, NULL, NULL };
+    tbox_layout_positioned_context context = { .nearest_ancestor = origin, .viewport = origin };
+    if (inherited != NULL) { context.quirks_height = inherited->quirks_height; context.quirks_height_definite = inherited->quirks_height_definite; }
     tbox_layout_box *box                   = tbox_layout_build_element_sized(arena, node, styles, fonts, images, container, 0.0, context, NULL, 0, forced.has_width ? &forced : NULL);
 
     /* A checkbox's checkmark run is decoration, not a line of content: the
@@ -359,6 +394,10 @@ void tbox_layout_push_atomic_word(tbox_arena *arena, const tbox_html_node *node,
     double best_y = -1e300, baseline = box->margin_box.y + box->margin_box.height;
     if (node_style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE && !tbox_layout_is_checkbox(node))
         tbox_layout_last_baseline(box, &best_y, &baseline);
+    if (tbox_layout_table_root(node, node_style)) {
+        baseline = box->border_box.y + box->border_box.height;
+        tbox_layout_table_first_baseline(box, &baseline);
+    }
     /* An empty text field (no value line) still aligns like one line of
      * its text, where that line would sit: the top of the content box plus
      * the half-leading. Otherwise clearing it would drop its baseline to

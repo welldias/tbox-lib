@@ -92,7 +92,7 @@ bool tbox_style_generated_allowed(const tbox_html_node *element) {
         TBOX_GENERATED_TAG("hr"), TBOX_GENERATED_TAG("iframe"), TBOX_GENERATED_TAG("video"), TBOX_GENERATED_TAG("audio"), TBOX_GENERATED_TAG("canvas"),
         TBOX_GENERATED_TAG("embed"), TBOX_GENERATED_TAG("object"), TBOX_GENERATED_TAG("meta"), TBOX_GENERATED_TAG("link"), TBOX_GENERATED_TAG("base"),
         TBOX_GENERATED_TAG("area"), TBOX_GENERATED_TAG("source"), TBOX_GENERATED_TAG("col"), TBOX_GENERATED_TAG("wbr"), TBOX_GENERATED_TAG("progress"),
-        TBOX_GENERATED_TAG("meter"),
+        TBOX_GENERATED_TAG("meter"), TBOX_GENERATED_TAG("track"),
     };
 #undef TBOX_GENERATED_TAG
     if (element == NULL || element->type != TBOX_HTML_NODE_ELEMENT)

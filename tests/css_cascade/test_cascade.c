@@ -27,9 +27,13 @@ static const tbox_css_resolved_declaration *find_cstr(const tbox_css_computed_st
 }
 
 int tbox_test_css_scope_run(void);
+int tbox_test_css_nesting_run(void);
+int tbox_test_css_layers_sources_run(void);
+int tbox_test_css_layers_conditional_run(void);
+int tbox_test_css_rollback_run(void);
 
 int tbox_test_css_cascade_run(void) {
-    int failures = tbox_test_css_scope_run();
+    int failures = tbox_test_css_scope_run() + tbox_test_css_nesting_run() + tbox_test_css_layers_sources_run() + tbox_test_css_layers_conditional_run() + tbox_test_css_rollback_run();
 
     /* 1: distinct properties from different rulesets coexist in the result. */
     {

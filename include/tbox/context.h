@@ -112,6 +112,7 @@ typedef struct tbox_context_options {
     const char *asset_base_dir; /* local HTML resources and @font-face url() files */
     const char *css_base_dir; /* @font-face URLs in the CSS passed by the application; defaults to asset_base_dir */
     bool prefers_reduced_motion; /* exposed to @media (prefers-reduced-motion: ...) */
+    bool html_document_mode; /* implicit html/head/body; false preserves the fragment contract */
 } tbox_context_options;
 
 tbox_context_options tbox_context_options_default(void);
@@ -205,7 +206,12 @@ tbox_style_cursor tbox_context_cursor_at(const tbox_context *ctx, double x, doub
  * when its offset changed; caller should then request a new frame. */
 bool tbox_context_scroll(tbox_context *ctx, double x, double y, double delta_y);
 
-/* Pointer handling for the visible vertical scrollbar and the `resize`
+/* Physical deltas in CSS pixels. Each axis chains independently through
+ * scroll containers under (x,y). Returns true if either offset changed.
+ * A NULL context, nonfinite delta or empty layout returns false. */
+bool tbox_context_scroll_axes(tbox_context *ctx, double x, double y, double delta_x, double delta_y);
+
+/* Pointer handling for the visible scrollbars and the `resize`
  * handle. A press returns true when the track or a handle consumed the
  * event. Drag returns true while they own the press (and moves the thumb
  * when it was grabbed, or resizes the element); release ends it. */

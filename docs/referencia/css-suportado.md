@@ -14,7 +14,7 @@ ignorados sem erro — o parser é tolerante.
 | X | align-content | Specifies the alignment between the lines inside a flexible container when the items do not use all available space |
 | X | align-items | Specifies the alignment for items inside a flexible container |
 | X | align-self | Specifies the alignment for selected items inside a flexible container |
-| X* | all | Resets all properties (except unicode-bidi and direction) |
+| X* | all | Keywords globais, rollback por origem/camada e componentes do catálogo de estilo; exclui direction, unicode-bidi e custom properties |
 | X* | animation | A shorthand property for all the animation-* properties |
 | X* | animation-delay | Specifies a delay for the start of an animation |
 | X* | animation-direction | Specifies whether an animation should be played forward, backward or in alternate cycles |
@@ -138,7 +138,7 @@ ignorados sem erro — o parser é tolerante.
 | X* | @counter-style | Lets you define your own counter styles |
 | X* | cursor | Specifies the mouse cursor to be displayed when pointing over an element |
 | X* | direction | Specifies the text direction/writing direction |
-| X* | display | Specifies how a certain HTML element should be displayed |
+| X* | display | Block/inline, Flex/Grid e papéis de tabela, com wrappers anônimos e blockification; inlinificação, contents/ruby e demais valores continuam parciais |
 | X | empty-cells | Specifies whether or not to display borders and background on empty cells in a table |
 | X* | filter | Defines effects (e.g. blurring or color shifting) on an element before the element is displayed |
 | X | flex | A shorthand property for the flex-grow, flex-shrink, and the flex-basis properties |
@@ -151,7 +151,7 @@ ignorados sem erro — o parser é tolerante.
 | X* | float | Specifies whether an element should float to the left, right, or not at all |
 | X* | font | A shorthand property for the font-style, font-variant, font-weight, font-size/line-height, and the font-family properties |
 | X* | @font-face | Specifies a custom font to use to display text |
-| X* | font-family | Specifies the font family for text |
+| X* | font-family | Matching por grafema/cmap/formato 14, famílias CSS e fallback instalado; normalização e recursos avançados de fontes ainda parciais |
 | X* | font-feature-settings | Allows control over advanced typographic features in OpenType fonts |
 | X | font-kerning | Controls the usage of the kerning information (how letters are spaced) |
 | X | font-language-override | Controls the usage of language-specific glyphs in a typeface |
@@ -205,7 +205,7 @@ ignorados sem erro — o parser é tolerante.
 | X* | justify-items | Is set on the grid container. Specifies the alignment of grid items in the inline direction |
 | X* | justify-self | Is set on the grid item. Specifies the alignment of the grid item in the inline direction |
 | X* | @keyframes | Controls the steps in an animation by defining styles for points along the animation sequence |
-| X* | @layer | Controls how the CSS cascade layers evaluates the order of styles |
+| X* | @layer | Camadas entre folhas por origem; ordem condicional por media e reaberturas; rollback de revert-layer pendente |
 | X | left | Specifies the left position of a positioned element |
 | X | letter-spacing | Increases or decreases the space between characters in a text |
 | X* | line-break | Specifies how/if to break lines |
@@ -219,7 +219,7 @@ ignorados sem erro — o parser é tolerante.
 | X | list-style-image | Specifies an image as the list-item marker |
 | X | list-style-position | Specifies the position of the list-item markers (bullet points) |
 | X* | list-style-type | Specifies the type of list-item marker |
-| X | margin | Sets all the margin properties in one declaration |
+| X* | margin | Shorthand e collapsing entre irmãos/pai-filho/blocos vazios; casos especiais de layout continuam nos limites do capítulo 8 |
 | X | margin-block | Specifies the margin in the block direction |
 | X | margin-block-end | Specifies the margin at the end in the block direction |
 | X | margin-block-start | Specifies the margin at the start in the block direction |
@@ -271,15 +271,15 @@ ignorados sem erro — o parser é tolerante.
 | X | outline-offset | Offsets an outline, and draws it beyond the border edge |
 | X | outline-style | Sets the style of an outline |
 | X | outline-width | Sets the width of an outline |
-| X* | overflow | Specifies what happens if content overflows an element's box |
+| X* | overflow | visible/clip independentes; hidden/auto/scroll com eixos computados e rolagem; limites ortogonais documentados |
 | X* | overflow-anchor | Specifies whether or not content in viewable area in a scrollable contianer should be pushed down when new content is loaded above |
-| X | overflow-wrap | Specifies whether or not the browser can break lines with long words, if they overflow the container |
+| X* | overflow-wrap | Quebra de emergência por grafema estendido, inclusive entre estilos; UAX #14 completo e shaping compartilhado ainda pendentes |
 | X* | overflow-x | Specifies whether or not to clip the left/right edges of the content, if it overflows the element's content area |
 | X* | overflow-y | Specifies whether or not to clip the top/bottom edges of the content, if it overflows the element's content area |
 | X | overscroll-behavior | Specifies whether to have scroll chaining or overscroll affordance in x- and y-directions |
 | X | overscroll-behavior-block | Specifies whether to have scroll chaining or overscroll affordance in the block direction |
-| X* | overscroll-behavior-inline | Specifies whether to have scroll chaining or overscroll affordance in the inline direction |
-| X* | overscroll-behavior-x | Specifies whether to have scroll chaining or overscroll affordance in x-direction |
+| X* | overscroll-behavior-inline | Controla encadeamento por eixo lógico; integração ortogonal parcial |
+| X | overscroll-behavior-x | Controla encadeamento horizontal nos limites do scrollport |
 | X | overscroll-behavior-y | Specifies whether to have scroll chaining or overscroll affordance in y-directions |
 | X | padding | A shorthand property for all the padding-* properties |
 | X | padding-block | Specifies the padding in the block direction |
@@ -303,7 +303,7 @@ ignorados sem erro — o parser é tolerante.
 | X | place-items | Specifies align-items and justify-items property values for grid layouts |
 | X | place-self | Specifies align-self and justify-self property values for grid layouts |
 | X | pointer-events | Defines whether or not an element reacts to pointer events |
-| X | position | Specifies the type of positioning method used for an element (static, relative, absolute or fixed) |
+| X* | position | Static, relative, absolute/fixed com margens auto e âncoras estáticas, sticky nos dois eixos; caminhos especializados parciais |
 | X* | @property | Defines custom CSS properties directly in the stylesheet without having to run any JavaScript |
 | X* | quotes | Sets the type of quotation marks for embedded quotations |
 | X* | resize | Defines if (and how) an element is resizable by the user |
@@ -311,7 +311,7 @@ ignorados sem erro — o parser é tolerante.
 | X* | rotate | Specifies the rotation of an element |
 | X | row-gap | Specifies the gap between the grid rows |
 | X | scale | Specifies the size of an element by scaling up or down |
-| X* | @scope | Allows you to select elements in specific DOM subtrees and target elements precisely without writing overly-specific selectors |
+| X* | @scope | Escopos, nesting dentro de estilos, & da raiz, limites relativos e declarações diretas; limites gerais de seletores |
 | X* | scroll-behavior | Specifies whether to smoothly animate the scroll position in a scrollable box, instead of a straight jump |
 | X* | scroll-margin | Specifies the margin between the snap position and the container |
 | X* | scroll-margin-block | Specifies the margin between the snap position and the container in the block direction |
@@ -348,8 +348,8 @@ ignorados sem erro — o parser é tolerante.
 | X* | @supports | Used to test whether a browser supports a CSS feature |
 | X | tab-size | Specifies the width of a tab character |
 | X | table-layout | Defines the algorithm used to lay out table cells, rows, and columns |
-| X | text-align | Specifies the horizontal alignment of text |
-| X | text-align-last | Describes how the last line of a block or a line right before a forced line break is aligned when text-align is "justify" |
+| X | text-align | Horizontal alignment; start/end follow the inline direction of plaintext paragraphs, with preceding-line fallback for neutral lines |
+| X | text-align-last | Last/forced-break line alignment; start/end retain logical direction through inheritance and plaintext |
 | X* | text-combine-upright | Specifies the combination of multiple characters into the space of a single character |
 | X | text-decoration | Specifies the decoration added to text |
 | X | text-decoration-color | Specifies the color of the text-decoration |
@@ -363,7 +363,7 @@ ignorados sem erro — o parser é tolerante.
 | X | text-indent | Specifies the indentation of the first line in a text-block |
 | X* | text-justify | Specifies the justification method used when text-align is "justify" |
 | X* | text-orientation | Defines the orientation of characters in a line |
-| X | text-overflow | Specifies what should happen when text overflows the containing element |
+| X* | text-overflow | Reticências/string em nowrap, preservando grafemas entre estilos em LTR; bidi ainda parcial |
 | X | text-shadow | Adds shadow to text |
 | X | text-transform | Controls the capitalization of text |
 | X | text-underline-offset | Specifies the offset distance of the underline text decoration |
@@ -381,15 +381,15 @@ ignorados sem erro — o parser é tolerante.
 | X* | transition-property | Specifies the name of the CSS property the transition effect is for |
 | X* | transition-timing-function | Specifies the speed curve of the transition effect |
 | X | translate | Specifies the position of an element |
-| X* | unicode-bidi | Used together with the direction property to set or return whether the text should be overridden to support multiple languages in the same document |
+| X* | unicode-bidi | UAX #9 Unicode 18.0, inline embeddings/isolates/overrides/plaintext; visual horizontal editing and select labels. Bidi ellipsis, vertical editing and deeper inline nesting remain partial |
 | X | user-select | Specifies whether the text of an element can be selected |
-| X | vertical-align | Sets the vertical alignment of an element |
+| X* | vertical-align | Baseline, deslocamentos e extents de linha; sub/super aproximados e alinhamento de subárvores inline parcial |
 | X | visibility | Specifies whether or not an element is visible |
 | X | white-space | Specifies how white-space inside an element is handled |
 | X | white-space-collapse | Specifies how white space inside an element is collapsed |
 | X* | widows | Sets the minimum number of lines that must be left at the top of a page or column |
 | X | width | Sets the width of an element |
-| X | word-break | Specifies how words should break when reaching the end of a line |
+| X* | word-break | break-all preserva grafemas Unicode 18.0 e seu contexto entre estilos; regras linguísticas e UAX #14 ainda parciais |
 | X | word-spacing | Increases or decreases the space between words in a text |
 | X | word-wrap | Allows long, unbreakable words to be broken and wrap to the next line |
 | X* | writing-mode | Specifies whether lines of text are laid out horizontally or vertically |
@@ -407,7 +407,7 @@ sintaxes descritas abaixo.
 
 | Supported | Name | Description |
 | --- | --- | --- |
-| X* | abs() | Returns the absolute value of a number or resolved length |
+| X* | abs() | Valor absoluto de número, comprimento resolvido ou ângulo |
 | X* | acos() | Returns the inverse cosine of a number between -1 and 1 |
 | X* | asin() | Returns the inverse sine of a number between -1 and 1 |
 | X* | atan() | Returns the inverse tangent of a number between -∞ and ∞ |
@@ -434,7 +434,7 @@ sintaxes descritas abaixo.
 | X* | hsl() / hsla() | Defines a color using the Hue-Saturation-Lightness model (HSL); with an optional alpha component |
 | X | hue-rotate() | Applies a color rotation to an element |
 | X* | hwb() | Defines a color using the Hue-Whiteness-Blackness model (HWB); with an optional alpha component |
-| X* | hypot() | Returns the square root of the sum of squares of its parameters |
+| X* | hypot() | Norma de até oito números, comprimentos resolvidos ou ângulos compatíveis |
 | X* | inset() | Defines a rectangle at the specified inset distances from each side of the reference box |
 | X | invert() | Inverts the color of an image |
 | X* | lab() | Specifies a color in the CIE L*a*b color space |
@@ -447,7 +447,7 @@ sintaxes descritas abaixo.
 | X* | max() | Uses the largest value, from a comma-separated list of values, as the property value |
 | X* | min() | Uses the smallest value, from a comma-separated list of values, as the property value |
 | X* | minmax() | Defines a size range greater than or equal to a min value and less than or equal to a max value (used with CSS grids) |
-| X* | mod() | Returns the remainder left over when a number is divided by another number |
+| X* | mod() | Módulo de números, comprimentos resolvidos ou ângulos; sinal do divisor |
 | X* | oklab() | Specifies a color in the OKLAB color space |
 | X* | oklch() | Specifies a color in the OKLCH color space |
 | X | opacity() | Applies an opacity effect to an element |
@@ -457,7 +457,7 @@ sintaxes descritas abaixo.
 | X* | radial-gradient() | Creates a radial gradient |
 | X | ray() | Defines the offset-path line segment that an animated element should follow |
 | X* | rect() | Defines a rectangle by top, right, bottom and left coordinates, with optional rounded corners in clip-path |
-| X* | rem() | Returns the remainder left over when a number is divided by another number |
+| X* | rem() | Resto de números, comprimentos resolvidos ou ângulos; sinal do dividendo |
 | X* | repeat() | Repeats a set of columns or rows in a grid |
 | X* | repeating-conic-gradient() | Repeats a conic gradient |
 | X* | repeating-linear-gradient() | Repeats a linear gradient |
@@ -468,14 +468,14 @@ sintaxes descritas abaixo.
 | X* | rotateX() | Defines a 3D rotation of an element around the x-axis (horizontal) |
 | X* | rotateY() | Defines a 3D rotation of an element around the y-axis (vertical) |
 | X | rotateZ() | Defines a 3D rotation of an element around the z-axis |
-| X* | round() | Rounds a number according to the specified rounding-strategy |
+| X* | round() | Arredonda número, comprimento resolvido ou ângulo segundo a estratégia |
 | X | saturate() | Adjusts the saturation (color intensity) of an element |
 | X | scale() | Defines a 2D scaling of an element |
 | X* | scale3d() | Defines a 3D scaling of an element |
 | X | scaleX() | Scales an element horizontally (the width) |
 | X | scaleY() | Scales an element vertically (the height) |
 | X | sepia() | Converts an image to sepia |
-| X* | sign() | Returns the sign of a number or resolved length as -1, 0 or 1 |
+| X* | sign() | Sinal de número, comprimento resolvido ou ângulo como -1, 0 ou 1 |
 | X* | sin() | Returns the sine of a number (angle) |
 | X | skew() | Skews an element along the x- and y-axis |
 | X | skewX() | Skews an element along the x-axis |
@@ -488,7 +488,7 @@ sintaxes descritas abaixo.
 | X | translateY() | Allows you to re-position an element along the y-axis |
 | X* | translateZ() | Allows you to re-position an element along the z-axis in 3D space |
 | X* | url() | Allows you to include a file in the stylesheet |
-| X | var() | Inserts the value of a custom property |
+| X* | var() | Tokens, fallback e ciclos; limite de profundidade e escapes parciais |
 | X* | xywh() | Creates a rectangle starting at the x and y coordinates of the contaning block, with the specified width and height |
 
 ## Pintura SVG inline

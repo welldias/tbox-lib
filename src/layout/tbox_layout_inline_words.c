@@ -470,7 +470,7 @@ static void tbox_layout_apply_small_caps(tbox_arena *arena, tbox_vector *words, 
  * anonymous box's [run_start, run_end) interval (see
  * tbox_layout_build_anonymous_box below) as well as a whole node's
  * children (node->first_child, NULL). */
-void tbox_layout_push_atomic_word(tbox_arena *arena, const tbox_html_node *node, const tbox_style *node_style, const tbox_font_face *context_face, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, bool measure_only, tbox_vector *words);
+void tbox_layout_push_atomic_word(tbox_arena *arena, const tbox_html_node *node, const tbox_style *node_style, const tbox_font_face *context_face, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, bool measure_only, tbox_vector *words, const tbox_layout_positioned_context *inherited);
 
 /* whether the inline content collected so far could be followed
  * by a space. Words from different nodes are only separated by a space (and
@@ -483,28 +483,75 @@ static void tbox_layout_join_words(tbox_vector *words, size_t first, bool leadin
     if (words->length <= first)
         return;
     tbox_layout_word *word = (tbox_layout_word *)tbox_vector_at(words, first);
-    if (state->has_content && !state->trailing_space && !leading_space && !word->hard_break) {
-        word->no_space_before = true;
-        word->space_width     = 0.0;
+    if (state->has_content && !word->hard_break) {
+        if (state->trailing_space) {
+            word->no_space_before = false;
+            word->space_width = state->space_width;
+        } else if (!leading_space) {
+            word->no_space_before = true;
+            word->space_width = 0.0;
+        }
+    }
+    if (word->image != NULL || (word->atomic_node != NULL && !word->positioned)) word->break_before = true;
+    if (state->explicit_break && !word->hard_break) {
+        word->break_before = word->explicit_break_before = true;
+    }
+    state->explicit_break = false;
+    size_t previous = first;
+    while (previous > 0) {
+        const tbox_layout_word *prior = tbox_vector_at(words, --previous);
+        if (prior->positioned || prior->floating != NULL) continue;
+        if (prior->image != NULL || prior->atomic_node != NULL) word->break_before = true;
+        break;
     }
     state->has_content    = true;
     state->trailing_space = false;
 }
 
-void tbox_layout_collect_words_in(tbox_arena *arena, const tbox_html_node *first_sibling, const tbox_html_node *end_exclusive, const tbox_style *style, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, bool inside_inline, bool measure_only, tbox_layout_inline_state *state, tbox_vector *words) {
+void tbox_layout_collect_words_in(tbox_arena *arena, const tbox_html_node *first_sibling, const tbox_html_node *end_exclusive, const tbox_style *style, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, bool inside_inline, bool measure_only, tbox_layout_inline_state *state, tbox_vector *words, const tbox_layout_positioned_context *inherited) {
     for (const tbox_html_node *child = first_sibling; child != end_exclusive; child = child->next_sibling) {
         size_t first = words->length;
         if (tbox_layout_is_hidden_input(child))
             continue;
+        if (child->type == TBOX_HTML_NODE_ELEMENT && tbox_layout_style_or_default(styles, child)->display == TBOX_STYLE_DISPLAY_NONE)
+            continue;
+        if (child->type == TBOX_HTML_NODE_ELEMENT) {
+            const tbox_style *positioned_style = tbox_layout_style_or_default(styles, child);
+            if (positioned_style->position == TBOX_STYLE_POSITION_ABSOLUTE || positioned_style->position == TBOX_STYLE_POSITION_FIXED) {
+                {
+                    tbox_layout_box *anchor = measure_only ? NULL : tbox_arena_alloc_zero(arena, sizeof(*anchor));
+                    if (measure_only || anchor != NULL) {
+                        if (anchor != NULL) anchor->style = positioned_style;
+                        tbox_layout_word *word = tbox_layout_new_word(words);
+                        word->positioned = true;
+                        word->atomic = anchor;
+                        word->atomic_node = child;
+                        word->style = style;
+                        word->face = tbox_layout_style_face(fonts, style);
+                        word->no_space_before = true;
+                        word->space_width = state->has_content && state->trailing_space ? state->space_width : 0;
+                    }
+                }
+                continue;
+            }
+        }
         /* a <br> child forces a line break -- checked BEFORE the
          * TEXT branch below and independently of the `display == INLINE`
          * gate an ELEMENT child otherwise needs (see docs/dev/historico.md): <br>
          * does not need `display: inline` for this to work. Uses the
          * enclosing element's face (`style`), same as the TEXT branch. */
         if (child->type == TBOX_HTML_NODE_ELEMENT && tbox_string_view_equal_cstr(child->element.tag_name, "br")) {
+            const tbox_style *break_style = tbox_layout_style_or_default(styles, child);
+            if (break_style->position == TBOX_STYLE_POSITION_ABSOLUTE || break_style->position == TBOX_STYLE_POSITION_FIXED)
+                continue;
             const tbox_font_face *face = tbox_layout_style_face(fonts, style);
             tbox_layout_push_hard_break(words, face, style);
-            state->has_content = state->trailing_space = false;
+            state->has_content = state->trailing_space = state->explicit_break = false;
+            continue;
+        }
+
+        if (tbox_layout_tag(child, "wbr")) {
+            if (!tbox_layout_white_space_nowrap(style)) state->explicit_break = true;
             continue;
         }
 
@@ -526,11 +573,14 @@ void tbox_layout_collect_words_in(tbox_arena *arena, const tbox_html_node *first
                 if (last->hard_break)
                     state->has_content = false; /* pre-line/pre newlines */
             }
-            if (trailing)
+            if (trailing && !state->trailing_space) {
+                state->space_width = tbox_font_measure_text_spaced(face, tbox_string_view_make(" ", 1), style->letter_spacing) + style->word_spacing;
                 state->trailing_space = true;
+            }
         } else if (child->type == TBOX_HTML_NODE_ELEMENT) {
             const tbox_style *child_style = tbox_layout_style_or_default(styles, child);
-            if (tbox_layout_tag(child, "svg") && child_style->display == TBOX_STYLE_DISPLAY_NONE) continue;
+            bool unsupported = tbox_layout_unsupported_message(child) != NULL;
+            if ((tbox_layout_tag(child, "svg") || unsupported) && child_style->display == TBOX_STYLE_DISPLAY_NONE) continue;
             /* Positioned descendants have their own boxes, built after
              * the in-flow line runs; their text never belongs to this line. */
             if (child_style->position == TBOX_STYLE_POSITION_ABSOLUTE || child_style->position == TBOX_STYLE_POSITION_FIXED)
@@ -541,12 +591,13 @@ void tbox_layout_collect_words_in(tbox_arena *arena, const tbox_html_node *first
                  * it counts like an inline-block. */
                 const tbox_font_face *face = tbox_layout_style_face(fonts, style);
                 if (measure_only) {
-                    tbox_layout_push_atomic_word(arena, child, child_style, face, styles, fonts, images, containing_width, true, words);
+                    tbox_layout_push_atomic_word(arena, child, child_style, face, styles, fonts, images, containing_width, true, words, inherited);
                     continue;
                 }
                 tbox_layout_containing_block container = { 0.0, 0.0, containing_width, 0.0, false };
                 tbox_rect origin                       = { 0.0, 0.0, containing_width, 0.0 };
-                tbox_layout_positioned_context context = { origin, origin, NULL, NULL };
+                tbox_layout_positioned_context context = { .nearest_ancestor = origin, .viewport = origin };
+                if (inherited != NULL) { context.quirks_height = inherited->quirks_height; context.quirks_height_definite = inherited->quirks_height_definite; }
                 tbox_layout_box *box                   = tbox_layout_build_float_box(arena, child, child_style, styles, fonts, images, container, 0.0, context);
                 tbox_layout_word *word                 = tbox_layout_new_word(words);
                 word->face                             = face;
@@ -555,16 +606,44 @@ void tbox_layout_collect_words_in(tbox_arena *arena, const tbox_html_node *first
                 word->floating                         = box;
                 continue;
             }
-            if (tbox_string_view_equal_cstr(child->element.tag_name, "img")) {
+            if (tbox_layout_is_replaced_image(child)) {
                 const tbox_font_face *face = tbox_layout_style_face(fonts, style);
-                tbox_layout_push_image_word(arena, child, child_style, face, images, containing_width, words);
+                bool native_img = tbox_layout_tag(child, "img");
+                if (!native_img || (inherited != NULL && inherited->quirks_height_definite && child_style->height.kind == TBOX_STYLE_LENGTH_PERCENT))
+                    tbox_layout_push_atomic_word(arena, child, child_style, face, styles, fonts, images, containing_width, measure_only, words, inherited);
+                else
+                    tbox_layout_push_image_word(arena, child, child_style, face, images, containing_width, words);
+                if (words->length > first) {
+                    tbox_layout_word *word = tbox_vector_at(words, first);
+                    word->inline_html_image = native_img && (word->image != NULL || word->atomic_node != NULL) && tbox_layout_display_inline(child_style->display);
+                }
                 tbox_layout_join_words(words, first, false, state);
-            } else if (tbox_layout_tag(child, "svg") || child_style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK || child_style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX || child_style->display == TBOX_STYLE_DISPLAY_INLINE_GRID) {
+            } else if (unsupported || tbox_layout_tag(child, "svg") || child_style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK || child_style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX || child_style->display == TBOX_STYLE_DISPLAY_INLINE_GRID || child_style->display == TBOX_STYLE_DISPLAY_INLINE_TABLE) {
                 const tbox_font_face *face = tbox_layout_style_face(fonts, style);
-                tbox_layout_push_atomic_word(arena, child, child_style, face, styles, fonts, images, containing_width, measure_only, words);
+                tbox_layout_push_atomic_word(arena, child, child_style, face, styles, fonts, images, containing_width, measure_only, words, inherited);
                 tbox_layout_join_words(words, first, false, state);
             } else if (child_style->display == TBOX_STYLE_DISPLAY_INLINE || (inside_inline && child_style->display != TBOX_STYLE_DISPLAY_NONE)) {
-                tbox_layout_collect_words_in(arena, child->first_child, NULL, child_style, styles, fonts, images, containing_width, true, measure_only, state, words);
+                tbox_layout_collect_words_in(arena, child->first_child, NULL, child_style, styles, fonts, images, containing_width, true, measure_only, state, words, inherited);
+                if (words->length == first && child_style->display == TBOX_STYLE_DISPLAY_INLINE) {
+                    double border_padding = tbox_style_border_side_width(child_style, 1) + tbox_style_border_side_width(child_style, 3) +
+                        tbox_layout_resolve_edge(child_style->padding[1], containing_width) + tbox_layout_resolve_edge(child_style->padding[3], containing_width);
+                    double margin_left = tbox_layout_resolve_edge(child_style->margin[3], containing_width);
+                    double margin_right = tbox_layout_resolve_edge(child_style->margin[1], containing_width);
+                    bool percentage_edge = child_style->padding[1].kind == TBOX_STYLE_LENGTH_PERCENT || child_style->padding[3].kind == TBOX_STYLE_LENGTH_PERCENT ||
+                        child_style->margin[1].kind == TBOX_STYLE_LENGTH_PERCENT || child_style->margin[3].kind == TBOX_STYLE_LENGTH_PERCENT;
+                    if (border_padding != 0.0 || margin_left != 0.0 || margin_right != 0.0 || percentage_edge) {
+                        const tbox_font_face *face = tbox_layout_style_face(fonts, child_style);
+                        if (face != NULL) {
+                            tbox_layout_word *word = tbox_layout_new_word(words);
+                            word->face = face;
+                            word->style = child_style;
+                            word->empty_inline = true;
+                            word->empty_inline_zero_height = border_padding == 0.0 &&
+                                tbox_html_document_compat_mode(child->owner_document) != TBOX_HTML_NO_QUIRKS;
+                            tbox_layout_join_words(words, first, false, state);
+                        }
+                    }
+                }
                 tbox_layout_mark_bidi(words, first, child_style);
                 if (child_style->initial_letter_size >= 1.0) {
                     /* An outer initial wins over initials nested inside it. */
@@ -582,6 +661,6 @@ void tbox_layout_collect_words_in(tbox_arena *arena, const tbox_html_node *first
 }
 
 void tbox_layout_collect_words(tbox_arena *arena, const tbox_html_node *first_sibling, const tbox_html_node *end_exclusive, const tbox_style *style, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double containing_width, tbox_vector *words) {
-    tbox_layout_inline_state state = { false, false };
-    tbox_layout_collect_words_in(arena, first_sibling, end_exclusive, style, styles, fonts, images, containing_width, false, false, &state, words);
+    tbox_layout_inline_state state = {0};
+    tbox_layout_collect_words_in(arena, first_sibling, end_exclusive, style, styles, fonts, images, containing_width, false, false, &state, words, NULL);
 }

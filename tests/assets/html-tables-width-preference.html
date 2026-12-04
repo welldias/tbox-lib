@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Table cell width preferences</title>
+<style>
+body { margin:20px; font:14px/20px sans-serif; color:#123456; }
+h1 { margin:0 0 18px; font-size:24px; line-height:30px; }
+.grid { display:grid; grid-template-columns:220px 220px 220px; gap:18px; }
+section { height:150px; }
+p { margin:0 0 10px; }
+table { width:40px; border-spacing:0; background:#abc; }
+td { padding:0; height:20px; background:#286e98; color:white; }
+.preferred td, .nowrap td { width:80px; white-space:normal; }
+.minimum td { min-width:80px; }
+.percent td { width:50%; }
+.shrink table { width:auto; max-width:80px; margin:0 auto; }
+.shrink td { width:40px; }
+.shrink td+td { width:60px; background:#238653; }
+caption { height:20px; }
+</style>
+</head>
+<body>
+<h1>Table cell width preferences</h1>
+<div class="grid">
+<section class="preferred"><p>CSS width is a preference</p><table><tr><td></td></tr></table></section>
+<section class="nowrap"><p>Nowrap attribute, CSS width</p><table><tr><td nowrap></td></tr></table></section>
+<section><p>Nowrap and HTML width</p><table><tr><td nowrap width="80">One two three</td></tr></table></section>
+<section class="percent"><p>Percentage width, nowrap</p><table><tr><td nowrap></td></tr></table></section>
+<section class="minimum"><p>Min-width remains a minimum</p><table><tr><td></td></tr></table></section>
+<section class="shrink"><p>Max-width shrinks preferred columns</p><table><caption>Cap</caption><tr><td>A</td><td>B</td></tr></table></section>
+</div>
+</body>
+</html>

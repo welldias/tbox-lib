@@ -48,6 +48,7 @@
     .wide-bar { height: 24px; background: #2563eb; }
     .computed { width: calc(sin(asin(.5)) * 400px); opacity: cos(acos(.75)); }
     .literal { width: 200px; opacity: .75; }
+    .angle-scalar { background: linear-gradient(round(abs(-.24turn), 10deg), #ef4444, #2563eb); }
   </style>
 </head>
 
@@ -64,6 +65,7 @@
     <div><p>atan(1) = 45deg</p><div class="pair"><div class="tile atan"></div><div class="tile atan-ref"></div></div></div>
     <div><p>atan2(-1, -1) = -135deg</p><div class="pair"><div class="tile atan2"></div><div class="tile atan2-ref"></div></div></div>
     <div><p>hue-rotate(acos(0)) = hue-rotate(90deg)</p><div class="pair"><div class="tile filter"></div><div class="tile filter-ref"></div></div></div>
+    <div><p>round(abs(-.24turn), 10deg) = 90deg</p><div class="pair"><div class="tile angle-scalar"></div><div class="tile asin-ref"></div></div></div>
   </div>
   <p>Nesting: sin(asin(.5)) × 400px = 200px; cos(acos(.75)) = .75</p>
   <div class="pair"><div class="wide-bar computed"></div><div class="wide-bar literal"></div></div>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inline break boundaries</title>
+<style>
+body { margin:24px; font:16px/20px sans-serif; }
+h1 { margin:0 0 16px; font-size:24px; line-height:30px; }
+.grid { display:grid; grid-template-columns:330px 330px; gap:20px; }
+.case { height:120px; padding:12px; border:1px solid #aab; }
+.label { margin:0 0 16px; }
+.sample { margin:0; width:60px; background:#e8eff6; }
+.sample span, .sample em { display:inline; font-style:normal; }
+.sample span { color:#238653; }
+.sample em { color:#2563eb; }
+.narrow { width:30px; }
+.atomic { width:35px; }
+.atomic span { display:inline-block; width:30px; height:10px; background:#238653; }
+.float-case { width:90px; }
+.float-case i { float:left; width:40px; height:40px; background:#b9c3ce; }
+.float-case .sample { width:90px; }
+.wbr { width:35px; }
+.nowrap { white-space:nowrap; }
+</style>
+</head>
+<body>
+<h1>Inline break boundaries</h1>
+<div class="grid">
+<section class="case"><p class="label">Joined text moves as one word.</p><p class="sample">WW <span>ab</span><em>cd</em>ef</p></section>
+<section class="case"><p class="label">An indivisible word may overflow.</p><p class="sample narrow"><span>ab</span><em>cd</em>ef</p></section>
+<section class="case"><p class="label">An atomic inline allows breaks around it.</p><p class="sample atomic">aa<span></span>bb</p></section>
+<section class="case"><p class="label">The whole word moves below the float.</p><div class="float-case"><i></i><p class="sample">abc<span>def</span>ghij</p></div></section>
+<section class="case"><p class="label">Explicit opportunity without a hyphen.</p><p class="sample wbr">abc<wbr>def</p></section>
+<section class="case"><p class="label">Nowrap suppresses the opportunity.</p><p class="sample wbr nowrap">abc<wbr>def</p></section>
+</div>
+</body>
+</html>

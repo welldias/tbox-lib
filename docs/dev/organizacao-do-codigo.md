@@ -25,12 +25,12 @@ Este arquivo é o mapa físico, para quem vai editar o código.
 | Diretório | Header público | Arquivos principais |
 |---|---|---|
 | `base/` | `callback.h` (`tbox_destroy_notify`) | `tbox_arena`, `tbox_vector`, `tbox_list`, `tbox_string` (UTF-8, ASCII, string builder, colapso de espaços), `tbox_number` (números sem locale), `tbox_debug`, `tbox_mutex.h` (fila de `tbox_app_post`), `tbox_release` (liberação de `userdata` adiada durante callbacks) |
-| `html_parser/` | `html_parser.h` | tokenizer, tree builder (fechamento implícito), `tbox_html_entities.c` (tabela WHATWG gerada) |
+| `html_parser/` | `html_parser.h` | tokenizer (inclui estados de script), `tbox_html_doctype.c` (DOCTYPE/compatibilidade), `tbox_html_tree_builder.c` (despacho/escopos), `tbox_html_tree_insert.c` (foster parenting), `tbox_html_tree_formatting.c` (reconstrução/adoção), `tbox_html_tree_document.c` (modos de documento/noscript), `tbox_html_entities.c` (tabela WHATWG gerada) |
 | `html_xpath/` | `html_xpath.h` | lexer, parser, avaliador de XPath sobre `tbox_html_node` |
-| `css_parser/` | `css_parser.h` | tokenizer, parser, stylesheet (incl. `@media`, `@font-face`, `@keyframes`), `tbox_css_supports.c` (condições de `@supports`) |
+| `css_parser/` | `css_parser.h` | tokenizer, parser (listas funcionais e CSS nesting), `tbox_css_nesting.c` (referências de pai e especificidade compartilhada), `tbox_css_anb.c` (An+B), stylesheet (incl. `@media`, `@font-face`, `@keyframes`), `tbox_css_supports.c` (condições de `@supports` e validação compartilhada de pseudo-classes) |
 | `css_selector/` | `css_selector.h` | parse e match de seletores; contextos de `:hover`/`:focus`/`:active` |
-| `css_cascade/` | `css_cascade.h` | cascata por origem/especificidade, parsing e conversão de cores |
-| `style/` | `style.h` | `tbox_style.c` (resolução de propriedades), `tbox_style_values.c` (valores compartilhados), `tbox_style_functions.c` (funções CSS), `tbox_style_keywords.c` (`inherit`/`initial`/`unset`), `tbox_style_vars.c` (`var()`), `tbox_style_generated.c` (`::before`/`::after`), `tbox_style_animate.c` (interpolação de propriedades e avaliação de curvas de tempo) |
+| `css_cascade/` | `css_cascade.h` | cascata por origem/especificidade, `tbox_css_layers.c` (união de camadas entre folhas), parsing e conversão de cores |
+| `style/` | `style.h` | `tbox_style.c` (resolução), `tbox_style_values.c` (valores), `tbox_style_validate.c` (validação comum), `tbox_style_functions.c` (funções), `tbox_style_keywords.c` (keywords e projeção de rollback), `tbox_style_vars.c` (tokens/ciclos de var), `tbox_style_generated.c` (conteúdo gerado), `tbox_style_animate.c` (interpolação e curvas de tempo) |
 | `font/` | `font.h` | `tbox_font_source*` (fontconfig/embedded), `tbox_font_face`, `tbox_font_face_cache` |
 | `image/` | `image.h` | `tbox_image_cache` (decodificação via `stb_image`) |
 | `layout/` | `layout.h` | ver abaixo |
@@ -53,6 +53,9 @@ formas, transformações e funções de tempo, produzindo os tipos existentes.
 comprimentos, ângulos, posições, raios e argumentos. Os contratos entre esses
 arquivos ficam em `tbox_style_internal.h`, sem ampliar a API pública.
 
+Cascata, supports e valores substituídos consultam
+`tbox_style_validate.c` e os validadores das famílias. Keywords e projeção
+de rollback compartilham o catálogo de campos em `tbox_style_keywords.c`.
 Cores continuam em `css_cascade/tbox_css_color_parse.c`; substituições
 `var()`/`light-dark()` em `tbox_style_vars.c`; funções dependentes do DOM e
 contadores em `tbox_style_generated.c`. Layout e pintura consomem os valores
@@ -62,13 +65,17 @@ resolvidos sem interpretar a sintaxe das funções.
 
 `tbox_layout.c` é a entrada e classifica os nós. Operações compartilhadas:
 `tbox_layout_box.c`, `tbox_layout_common.c`, `tbox_layout_geometry.c`,
-`tbox_layout_flow.c` (fluxo de bloco, margin collapsing, caixas anônimas),
+`tbox_layout_flow.c` (fluxo de bloco e caixas anônimas),
+`tbox_layout_margins.c` (extremos dos conjuntos de collapsing),
+`tbox_layout_positioned.c` (finalização com containing blocks de altura final),
 `tbox_layout_sizing.c` (tamanhos intrínsecos). Texto em linha:
 `tbox_layout_inline_words.c` (coleta de palavras) e `tbox_layout_inline.c`
 (quebra de linha, runs). Casos específicos: `tbox_layout_text.c`,
 `tbox_layout_input.c`, `tbox_layout_select.c`, `tbox_layout_textarea.c`,
 `tbox_layout_image.c`, `tbox_layout_list.c`, `tbox_layout_table.c`,
-`tbox_layout_table_grid.c`, `tbox_layout_flex.c`. Tipos e protótipos
+`tbox_layout_table_grid.c`, `tbox_layout_table_roles.c` (papéis CSS e fallback
+HTML legado), `tbox_layout_table_fixup.c` (wrappers privados e restauração
+dos nós), `tbox_layout_flex.c`. Tipos e protótipos
 compartilhados: `tbox_layout_internal.h`.
 
 ## `src/context/`
@@ -81,8 +88,8 @@ pertencem a `app.h`/`src/app/tbox_app_events.c`.
 | Arquivo | Responsabilidade |
 |---|---|
 | `tbox_context_common.c`, `tbox_context_hit_test.c` | utilitários e localização de elementos na árvore de layout |
-| `tbox_context_scroll.c`, `tbox_context_focus.c`, `tbox_context_events.c` | rolagem, foco, despacho de eventos |
-| `tbox_context_input.c`, `tbox_context_range.c`, `tbox_context_text.c`, `tbox_context_textarea.c` | controles de entrada e edição de texto |
+| `tbox_context_scroll.c`, `tbox_context_snap.c`, `tbox_context_focus.c`, `tbox_context_events.c` | rolagem, candidatos/reencaixe de snap, foco, despacho de eventos |
+| `tbox_context_input.c`, `tbox_context_range.c`, `tbox_context_text.c`, `tbox_context_textarea.c`, `tbox_context_text_bidi.c` | controles de entrada, edição, mapas visuais e seleção bidi |
 | `tbox_context_select.c`, `tbox_context_color.c`, `tbox_context_calendar.c`, `tbox_context_file.c` | controles com popup próprio |
 | `tbox_context_forms.c` | valores iniciais, submit e reset de formulários |
 | `tbox_context_controls.c` | implementação privada de `controls.h` (`tbox_context_control_*`; as buscas `tbox_context_query*` ficam em `tbox_context.c`, declarada em `tbox_context_controls.h`); as `tbox_context_table_*` de tabelas também ficam aqui; as `tbox_context_select_*` de opções ficam em `tbox_context_select.c`. Os adaptadores públicos, que recebem o `tbox_app`, ficam em `src/app/tbox_app_controls.c` |

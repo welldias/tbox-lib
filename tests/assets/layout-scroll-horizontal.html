@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Horizontal scrolling</title>
+<style>
+body { margin:24px; font:16px/24px sans-serif; }
+h1 { margin:0 0 16px; font-size:24px; }
+.grid { display:grid; grid-template-columns:346px 346px; gap:24px; }
+p { margin:0 0 8px; }
+.port { width:300px; height:80px; overflow:auto; border:2px solid #65758b; scrollbar-width:none; }
+.wide { width:600px; height:60px; background:linear-gradient(to right,#e9a43c,#2a8b80); }
+.rtl { direction:rtl; }
+.clip .inner { width:200px; height:60px; overflow:hidden; }
+.text { white-space:nowrap; }
+.sticky p { position:sticky; left:10px; right:10px; width:320px; background:#dbe9fb; }
+</style>
+</head>
+<body>
+<h1>Horizontal scrolling</h1>
+<div class="grid">
+<div><p>Left-to-right origin</p><div class="port"><div class="wide">Start of the wide content</div></div></div>
+<div><p>Right-to-left origin</p><div class="port rtl"><div class="wide">Right edge of the content</div></div></div>
+<div class="clip"><p>Nested clipping limits the scroll area</p><div class="port"><div class="inner"><div class="wide">Nested clipped content</div></div></div></div>
+<div><p>Unwrapped text is horizontally scrollable</p><p class="port text">A long unwrapped line extends beyond this scrollport and remains available by scrolling.</p></div>
+<div class="sticky"><p>Sticky view rectangle grows to fit</p><div class="port"><div class="wide"><p>Sticky with two horizontal insets</p></div></div></div>
+<div class="sticky"><p>RTL keeps the right inset</p><div class="port rtl"><div class="wide"><p>Sticky with two horizontal insets</p></div></div></div>
+</div>
+</body>
+</html>

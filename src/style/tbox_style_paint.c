@@ -132,7 +132,7 @@ bool tbox_style_paint_declaration_valid(tbox_string_view property, tbox_string_v
         if (tbox_style_is(tbox_string_view_make(value.data + i, 4), "var(")) return true;
         if (i + 11 <= value.size && tbox_style_is(tbox_string_view_make(value.data + i, 11), "light-dark(")) return true;
     }
-    const tbox_style_units units = { 16.0, 16.0, 800.0, 600.0, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0 };
+    const tbox_style_units units = { 16.0, 16.0, 800.0, 600.0, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0, TBOX_STYLE_FRAME_NONE };
     tbox_style scratch      = {0};
     char markers[3][256] = {0};
     return tbox_style_paint_parse(property, value, &units, &scratch, markers);

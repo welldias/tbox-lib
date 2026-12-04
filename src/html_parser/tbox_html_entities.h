@@ -9,17 +9,17 @@
 extern "C" {
 #endif
 
-/* Copies `text` into `arena`, decoding any numeric character reference
- * (`&#NNN;`/`&#xHHH;`/`&#XHHH;`, any Unicode codepoint) or named reference (a
- * fixed set of ~23 common entities -- see docs/dev/historico.md's v6 "Escopo")
- * found in `text`. A reference that isn't recognized (name outside the
- * table, numeric with no digits, or either kind missing the trailing ';')
- * is left as literal text, consuming nothing beyond the '&' itself -- same
- * "unrecognized = pass through" posture as the rest of the tolerant parser.
+/* Copies `text` into `arena`, decoding HTML numeric/named references,
+ * including two-codepoint names, legacy semicolon-less names and the C1
+ * replacement table. Unknown references pass through literally.
  * A numeric codepoint that decodes to 0, a surrogate (0xD800-0xDFFF), or a
  * value > 0x10FFFF becomes the Unicode replacement character (U+FFFD)
  * instead of producing invalid UTF-8. */
 tbox_string_view tbox_html_decode_entities(tbox_arena *arena, tbox_string_view text);
+
+/* In attributes a legacy name followed by '=' or an ASCII letter/digit
+ * stays literal, as required by the HTML tokenizer's attribute context. */
+tbox_string_view tbox_html_decode_attribute_entities(tbox_arena *arena, tbox_string_view text);
 
 #ifdef __cplusplus
 }

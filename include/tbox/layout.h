@@ -80,6 +80,8 @@ typedef struct tbox_layout_box {
     const tbox_html_node *node; /* NULL for anonymous boxes that wrap loose inline content. */
     const tbox_style *style;
 
+    /* For tables, margin_box includes the caption wrapper; the other
+     * boxes describe only the grid, excluding captions. */
     tbox_rect margin_box, border_box, padding_box, content_box;
     /* Optional ink-based text exclusion for a floating ::first-letter.
      * 0 uses the margin box; otherwise the height includes vertical edges
@@ -127,6 +129,9 @@ typedef struct tbox_layout_box {
     double transform[6]; /* a b c d e f, as CSS matrix() */
 
     struct tbox_layout_box *parent, *first_child, *last_child, *next_sibling;
+    /* Horizontal scroll range, relative to content_box.x, before scroll.
+     * left is <= 0 (negative for RTL overflow); width is the full extent. */
+    double scroll_content_left, scroll_content_width;
 } tbox_layout_box;
 
 typedef struct tbox_table_edge {

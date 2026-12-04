@@ -9,6 +9,301 @@ Cada item: **decisão** — motivo (versão em que foi tomada). Itens marcados
 formato atual do código. O texto integral original de cada versão está em
 `git show fe51140:ARCHITECTURE.md`.
 
+## Mapas visuais de edição por frame (2026-12-04)
+
+O mapa bidi fica privado em font, compartilhando shaping explícito e
+fronteiras de grafema. Duplicar uma lógica por controle deixaria clique,
+seleção e pintura discordarem. Cada campo guarda afinidade e somente mapas
+do frame vigente; mutações invalidam referências antes de realocar o valor.
+Textarea compartilha o parágrafo entre linhas, sem copiar seu conteúdo a
+cada quebra. Seleção colorida agrupa somente glifos afetados por intervalo,
+com recorte para partes de ligaduras. Direction inline de plaintext fica
+separada do nível UBA: linhas neutras herdam alinhamento, não reordenação.
+Não há novo estado global ou mudança de API pública neste incremento.
+
+## Fallback no shaping comum (2026-12-03)
+
+O itemizador fica no shaping, com face opcional por glifo: alterar apenas
+as palavras do layout deixaria medição de prefixos e controles usando a
+fonte primária. Listas CSS têm faces lógicas próprias, compartilhando os
+bytes dos arquivos; assim não misturam fallback nem runs entre cascatas
+que coincidem na primária. Matching por instância tem limites pequenos,
+inclui falhas e reaproveita arquivos/fontes instalados. Registro invalida
+os caches por geração; o resolver recebe a view do cluster só durante a
+chamada. Nenhum estado global novo. Campos públicos são acrescentados ao
+fim das structs; recompilação necessária.
+
+## Segmentação própria com versão explícita (2026-12-03)
+
+Grafemas usam tabelas UCD Unicode 18.0.0 geradas com SHA-256 das entradas,
+sem biblioteca opcional: comportamento de edição precisa ser igual com e
+sem HarfBuzz. O corpus oficial e a licença ficam vendorizados, e o build
+não acessa a rede. O medidor conserva o passo por codepoint e oferece um
+passo por grafema; assim ligaduras de várias letras mantêm posições internas,
+enquanto um caractere composto é indivisível. Bidi permanece explicitamente
+Unicode 16 até sua atualização própria (entregue depois no pacote bidi 18).
+Não se confunde grafema com quebra
+de linha nem se declara conformance UAX #14 a partir desse suporte.
+
+## Display computado e compatibilidade de fragmentos (2026-12-03)
+
+Defaults UA nativos usam papéis de tabela, com fallback pela tag apenas
+na ausência de display explícito. Metadados por estilo distinguem esse
+caminho e guardam o display anterior à blockification: usar apenas o valor
+final perdia a âncora de absolutos originalmente inline. A transformação
+ocorre após rollback. A semântica de raiz html se aplica ao elemento html
+do documento; diagramar um fragmento legado isolado não o transforma na
+raiz html nem elimina os wrappers que seu papel interno precisa.
+
+## Wrappers de tabela em árvore privada (2026-12-03)
+
+A normalização de papéis CSS usa cópias na arena do frame, em vez de
+reparentar nós do documento. O passe só clona quando encontra uma estrutura
+que exige fixup. Os estilos dos nós reais são emprestados e os anônimos
+usam a herança do resolvedor comum. Mapas indexados acompanham cópias e
+estilos; antes de devolver o layout, caixas reais retomam seus nós e as
+sintéticas passam a node=NULL. Isso conserva seletores, foco, pseudo-
+elementos e links observados pelo chamador, sem estado global.
+
+## Preferência de largura de célula (2026-12-03)
+
+No algoritmo automático, width de célula passa a preferência, em vez de
+sempre ampliar min-content. Min-width permanece mínimo e a exceção de
+nowrap quirks promove width não zero a mínimo. Isso acompanha as medidas
+de células do rascunho CSS Tables 3 e permite distinguir os casos do Quirks
+Standard; não se declara conformidade integral com o rascunho. Layout fixo
+e mínimos de col/colgroup conservam seu caminho. O fixture de max-width
+com preferências de 40/60 agora ocupa 80, confirmado contra o Firefox.
+
+## Colapso de tabela vazia em quirks (2026-12-03)
+
+A implementação segue o critério expresso em Quirks §3.10: caption impede
+o colapso; padding não é alterado pela troca de height/border-style usados.
+O Firefox medido também oculta a área com padding e a grade vazia quando
+há caption. Essa divergência é isolada em html-quirks-empty-tables e não
+altera o contrato do modo normal ou dos valores computados.
+
+## Um algoritmo de colunas para todas as tabelas (2026-12-03)
+
+A grade existente também trata tabelas simples. Conservar dois algoritmos
+fazia spacing/caption/seções alterarem o encolhimento da largura. O mínimo
+é resolvido no containing block antes da grade, que o preserva após medir
+as colunas; não se alarga apenas o retângulo externo depois de diagramar.
+
+## Recorte aberto por eixo (2026-12-03)
+
+Clips privados representam um eixo aberto por extensão negativa, sem
+coordenadas infinitas que arrisquem conversões no raster. A display list
+expõe um enum de eixos e retângulos finitos; o raster fecha o eixo aberto
+contra sua região de trabalho. Damage e composição usam o mesmo cálculo.
+A conversão de overflow para auto/hidden ocorre após var e CSS-wide para
+conservar o valor especificado durante projeções de rollback.
+
+## Divisão de inline por preparação de fluxo (2026-12-03)
+
+Blocos dentro de inline usam o fluxo comum após dividir seus ancestrais em
+trechos. Simular o bloco como palavra atômica impediria margens/floats e
+containing blocks de seguirem o fluxo real. Cópias rasas de ligações vivem
+no frame, com estilos emprestados e identidade original restaurada nas
+caixas; o DOM não é temporariamente reparentado. O custo extra fica restrito
+às árvores mistas; decoração e posicionamento relativo dos fragmentos
+complexos permanecem nas famílias correspondentes.
+
+## Estado de rolagem por eixo (2026-12-03)
+
+Os dois eixos de um nó compartilham a entrada de contexto, mas conservam
+offset/animação/snap independentes. A geometria da barra usa o mesmo cálculo
+em ambos os eixos. Isso evita dois caminhos divergentes de interação e
+permite manter scroll como wrapper vertical da nova scroll_axes. O layout
+publica os limites horizontais na caixa de frame, sem estado global.
+
+## Alinhamento vertical UA por herança explícita (2026-12-03)
+
+Aplicar middle diretamente a td/th impediria que vertical-align de uma
+linha ou grupo fosse usado. A UA define middle nos grupos e inherit em
+tr/td/th, como no HTML Rendering; o autor pode substituir em cada nível.
+Uma regra mais específica cobre table > tr de árvores montadas pela API.
+
+## Âncoras fora do fluxo na sequência inline (2026-12-03)
+
+Uma segunda caminhada do DOM perdia a posição entre palavras. Um marcador
+privado atômico de tamanho zero acompanha a sequência e recebe coordenadas
+durante a montagem visual, sendo substituído pela caixa real ao fim. Ele
+não altera as medidas nem o estado de whitespace; no bidi usa BN. A medida
+intrínseca também registra sua presença para impedir reaproveitar palavras
+que omitiriam posicionados, sem construir a caixa nessa medição.
+
+## Finalização posicional de cima para baixo (2026-12-03)
+
+Alturas de containing blocks dependem do fluxo, enquanto absolutos não
+participam desse fluxo. A passada anterior à pintura usa as padding boxes
+finais e reconstrói somente caixas com dependências verticais, visitando-as
+antes de seus descendentes. Não há finalização recursiva em cada retorno de
+build. Caminhos especializados mantêm sua área/alinhamento. As cópias
+temporárias ficam na arena do frame; otimizar armazenamento de caixas
+diferidas depende de medição, sem cache global.
+
+## Margens efetivas por chamada de layout (2026-12-03)
+
+Collapsing conserva separadamente a maior contribuição positiva e a menor
+negativa, porque uma soma intermediária perde informação ao entrar um
+terceiro valor. O resultado passa na pilha por uma entrada privada e não
+fica nas caixas públicas nem em mapas globais. A posição de um bloco vazio
+usa seu conjunto anterior sem absorver a própria margem inferior; as duas
+entram no conjunto pendente para o próximo bloco. Subárvores com absolutos
+externos ou floats ativos são reconstruídas na posição final quando preciso.
+
+## Validação única e contexto de variáveis (2026-12-03)
+
+Supports, cascata e valores após var consultam os mesmos parsers para não
+divergirem na aceitação de valores conhecidos. A validação mantém o caráter
+parcial das famílias, em vez de apresentar uma lista de nomes como suporte
+à gramática inteira. Substituição percorre tokens e insere separadores para
+evitar concatenação acidental de dimensões; o grafo por avaliação detecta
+ciclos também em fallbacks. Views temporárias de rollback emprestam o
+histórico original somente durante a chamada, sem posse nem destroy.
+
+## Eixos da raiz nas unidades de viewport (2026-12-03)
+
+Vi/vb usam o modo de escrita computado da raiz, não o do elemento consumidor.
+Root_writing_mode acompanha root_font_size na propagação de estilos; o
+contexto de parsing guarda viewport_frame separado de frame (que continua
+mapeando os lados lógicos do próprio elemento). Isso evita reconsultar o DOM
+ou manter estado global e permite resolver propriedades e tracks de grid
+com o mesmo contexto. A struct pública cresce; a biblioteca é experimental.
+
+## Projeção de rollback no catálogo de campos (2026-12-03)
+
+Expandir todos os shorthands em texto duplicaria parsers e alteraria a API
+por nome. O histórico é projetado nos intervalos dos campos de estilo que
+as propriedades compartilham; um rollback pode descartar só a contribuição
+a uma borda ou margem. Avaliações temporárias mantêm as dependências de
+fonte e cor do elemento e não recursam no próprio rollback. Keywords de
+fallback são retargetados a propriedades específicas para evitar avaliar
+`all: unset` centenas de vezes. O catálogo é explícito: completar uma
+família inclui seus metadados, sem alegar suporte integral às famílias
+que ainda não os têm.
+
+## Histórico privado para rollback (2026-12-03)
+
+O handle reservado do resultado de cascata possui arena e histórico de
+candidatos quando rollback/var pode precisar dele. Isso mantém a API de
+uma declaração por nome e a posse das strings sem armazenar ponteiros para
+a folha temporária de estilo inline. Folhas permanecem imutáveis. O histórico
+servirá à projeção sobre os campos que shorthands e aliases compartilham.
+
+## Ordem condicional de camadas (2026-12-03)
+
+Uma árvore com somente a primeira menção não preserva a primeira menção
+ativa: uma camada pode reaparecer fora de media após uma declaração inativa.
+O parser retém eventos de cada caminho/menção com sua cadeia de condições,
+e a cascata os percorre em ordem por origem. Eventos de container são
+considerados globalmente; media da cadeia é avaliado normalmente. A união
+funciona também com uma folha e guarda viewport/preferências nas cópias
+privadas para reconstruir mapas quando esses parâmetros mudam. Não se
+reescrevem ranks ou regras originais e não há cache global.
+
+## Contexto de scope em nesting (2026-12-03)
+
+O parser mantém um pai para referências `&` e outro para segmentos de
+declarações. Ao entrar em scope, o primeiro é limpo, e o segundo passa a
+ser um seletor imutável `&` da raiz com especificidade zero. Isso evita
+reusar o seletor externo em declarações diretas, preserva a ordem e permite
+que cada estilo interno estabeleça seu próprio contexto. Limites e início
+usam o parser compartilhado, com validação estrita de pseudo-elementos.
+Nenhum estado de scope é global.
+
+## Nesting e camadas entre fontes (2026-12-03)
+
+Cada referência de nesting aponta para uma lista imutável de pai na arena
+da folha e sua maior especificidade. Isso preserva listas e evita expansão
+cartesiana. A especificidade é calculada no módulo de sintaxe, compartilhada
+com a cascata e saturada por componente. Matching de referências usa uma
+tabela criada somente quando necessária e destruída ao fim da chamada;
+dependências contextuais também são memorizadas. Nenhum cache sobrevive a
+uma alteração de DOM. Declarações intercaladas são regras separadas com os
+seletores originais, para não trocar especificidade nem perder pseudo-elementos.
+
+Para camadas entre folhas, a alternativa de reescrever ranks nas folhas foi
+descartada: elas podem ser reutilizadas em ordens e origens diferentes.
+Metadados de camadas vazias são preservados no parse, e uma união por origem
+produz mapas locais para a ordem efetiva. Cópias privadas rasas das fontes
+mantêm os mapas na arena de frame; regras, seletores e índices continuam
+apontando para as folhas originais. Consultas avulsas preparam seus mapas na
+própria arena temporária. O campo público layer_order preserva o rank efetivo
+mesmo após o fim dessas arenas, sem expor os mapas ou mudar as folhas.
+
+## Listas funcionais de seletores (2026-12-03)
+
+Os argumentos de is/where/not/has e of em nth ficam como seletores na mesma
+arena da folha/consulta, sem recompilar texto a cada match. O campo legado
+negated_selector é preservado para consumidores que constroem ASTs; a lista
+tem precedência no matching e na especificidade. Is/where descartam ramos
+inválidos; not/has/of não o fazem. A validação de pseudo-classes funcionais
+é compartilhada com supports para evitar caminhos divergentes.
+
+Has percorre uma região de descendentes/irmãos e confere o combinador do
+primeiro composto contra a âncora. Isso permite reutilizar o backtracking
+do matcher sem confundir a âncora com a raiz de scope. Não foi introduzido
+cache relacional ou estado global; medir antes de otimizar o custo potencial
+quadrático. As dependências chegam às guardas do compartilhamento de estilo.
+
+O índice agrupa id/classe com comparação ASCII sem caixa, produzindo um
+superset de candidatos também em documentos standards. O matcher aplica a
+comparação exata fora de quirks. Assim, a mesma folha/índice imutável pode
+ser usada em documentos com modos diferentes, sem reconstrução ou cache
+associado a um modo de documento.
+
+## Modo de compatibilidade por documento (2026-12-03)
+
+O modo de compatibilidade é metadado imutável depois do parse, acessível por
+uma consulta, sem alterar a união pública dos nós DOCTYPE. Identificadores
+PUBLIC/SYSTEM são usados pelo tokenizer/classificador e não precisam ser
+mantidos por um novo contrato público. O parser legado usa no-quirks, pois
+tratar todos os fragmentos existentes sem DOCTYPE como páginas legadas
+mudaria sua árvore. Fragmentos contextuais herdam o modo do contexto.
+Detecção e recuperação de árvore não certificam as peculiaridades de CSS
+ou layout, que permanecem explicitamente pendentes nas etapas dessas áreas.
+
+## Modos de documento, fragmentos e formatação (2026-12-03)
+
+`tbox_html_parse` preserva o contrato usado pelos controles existentes.
+`tbox_html_parse_document` cria html/head/body e trata fechamentos de
+documento; `tbox_html_parse_fragment` usa o contexto copiado para a própria
+arena e devolve seus filhos, sem manter empréstimo do documento original.
+`html_document_mode` é opt-in no contexto/app para não alterar silenciosamente
+raízes, margens e seletores `:root` de aplicações existentes.
+
+A lista de formatação e seus marcadores ficam no tree builder. A pilha de
+elementos abertos é independente dos pais do DOM, condição necessária a
+foster parenting e adoção; reconstruí-la pelos pais perderia nós que foram
+movidos. Clones têm atributos próprios. Limites de reconstrução seguem o
+algoritmo HTML, e os modos são separados em arquivos privados para manter
+o despacho central legível. O parser permanece sem scripts, sanitização
+web dinâmica, namespaces completos ou quirks mode; não declara conformidade
+integral com a plataforma web.
+
+## Elementos HTML adiados (2026-12-03)
+
+Por solicitação do mantenedor, `audio`, `video`, `object`, `embed` e `track`
+mostram somente uma caixa com `"<tag> is not supported yet."`. O layout
+produz o texto sem alterar o DOM, sem carregar recursos e sem desenhar
+filhos. A medição intrínseca usa a mesma mensagem do desenho, e a caixa
+permanece atômica quando inserida numa linha. Borda, fundo e espaçamento
+vêm da folha UA e podem ser substituídos por CSS. Não marcar esses
+elementos como suportados: o placeholder é o comportamento provisório.
+
+## Referências HTML e compatibilidade de fragmentos (2026-12-03)
+
+O parser passa a aceitar as formas legadas de entidades sem `;`, com a
+regra específica de atributos para não corromper URLs. Isso substitui a
+restrição histórica de sempre exigir `;`. Tabela WHATWG gerada e verificada
+em todos os nomes; o build não baixa dados nem requer Python. Grupos de
+tabela implícitos são nós reais, portanto CSS/XPath e APIs de tabela veem
+tbody/tr/colgroup. Fragmentos avulsos usados por controles continuam aceitos:
+introduzir modos completos de documento exige um contrato separado, em vez
+de trocar silenciosamente a raiz de todos os fragmentos por html/head/body.
+
 ## Controles desativados (2026-10-23)
 
 - **Uma regra de "desativado" em `tbox_html_node_disabled`:** o seletor

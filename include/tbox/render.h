@@ -79,6 +79,12 @@ typedef struct tbox_paint_path {
     size_t dash_count;
 } tbox_paint_path;
 
+typedef enum tbox_paint_clip_axis {
+    TBOX_PAINT_CLIP_BOTH,
+    TBOX_PAINT_CLIP_X,
+    TBOX_PAINT_CLIP_Y,
+} tbox_paint_clip_axis;
+
 typedef struct tbox_paint_op {
     const tbox_paint_path *path; /* frame-owned, PATH only */
     tbox_paint_op_kind kind;
@@ -181,6 +187,9 @@ typedef struct tbox_paint_op {
      * this 2D affine matrix (a b c d e f, as CSS matrix()). */
     bool has_transform;
     double transform[6];
+    /* Axis of the optional rectangular clip: 0 clips both (legacy),
+     * 1 clips only x, 2 clips only y. Other clip shapes still use both. */
+    tbox_paint_clip_axis clip_axis;
 } tbox_paint_op;
 
 typedef struct tbox_display_list {

@@ -1928,8 +1928,11 @@ static void tbox_test_raster_conic_polygon(int *failures_ptr) {
     *failures_ptr = failures;
 }
 
+int tbox_test_clip_axis_run(void);
+
 int tbox_test_output_raster_run(void) {
     int failures = 0;
+    failures += tbox_test_clip_axis_run();
 
     tbox_test_raster_fill_rect_basic(&failures);
     tbox_test_raster_backdrop_filter(&failures);

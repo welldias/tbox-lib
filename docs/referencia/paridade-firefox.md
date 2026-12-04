@@ -4,6 +4,282 @@
 > - **Código relacionado:** `tests/assets/`, `tests/tbox_cmp.cpp`
 > - **Veja também:** [Fixtures](fixtures.md), [Ferramentas e testes](../12-ferramentas-e-testes.md), [Débito técnico](../dev/debito-tecnico.md)
 
+## Alinhamento da última linha — 2026-12-04
+
+text-align-last: EQUAL 0,9852, zero falhas locais/operacionais em modo
+documento. A inspeção confirma start/end em LTR/RTL, por parágrafo plaintext
+e junto de left/right físicos. O fixture bidi-controls conserva EQUAL
+0,9615. A matriz de eventos/layout cobre 48 posições e herança do valor.
+
+## Edição e controles bidi — 2026-12-04
+
+text-bidi-controls: EQUAL 0,9615, zero falhas locais e operacionais em modo
+documento. Inspeção confirma ordem visual e lados do input/select, textarea
+misto e plaintext. O comparador não detecta tudo: a linha numérica neutra
+fica à direita na tbox, conservando a direção inline anterior conforme
+[CSS Text 3 §8.3](https://www.w3.org/TR/css-text-3/#bidi-linebox), enquanto
+Firefox a alinha à esquerda. Cursor e seleção são verificados por eventos
+e paint ops nos testes, pois a captura do fixture não recebe foco.
+text-bidi conserva DIFFERENT 0,9586/uma falha; graphemes e font-fallback
+conservam EQUAL 0,8194 e 0,7996. Os fixtures de tema forms-select e
+forms-control-parts continuam diferentes: 0,8397/seis e 0,7498/14 falhas
+locais nesta execução. Não certificam paridade dos controles nativos.
+
+## Complemento de fluxo inline — 2026-12-03
+
+Após atualizar as tabelas para UCD 18.0, `text-bidi` conserva DIFFERENT
+0,9586, com uma checagem local falhando; `text-shaping-scripts` conserva
+EQUAL 0,8866. A conformidade de níveis/ordem do algoritmo é medida pelos
+corpora próprios e não elimina as pendências de layout/edição deste fixture.
+
+`text-font-fallback`, com --document-mode: EQUAL 0,7996, sem falhas locais ou
+operacionais. Inspeção confirma letras/acentos, controles e o alternativo B
+da sequência registrada U+0030 + FE0F em ambos. As regressões graphemes e
+shaping-latin conservam 0,8194 e 0,8800, e shaping-scripts resulta EQUAL
+0,8866. Diferenças de altura/posicionamento tipográfico ainda existem.
+
+`text-graphemes`, com --document-mode: EQUAL 0,8194, sem falhas locais ou
+operacionais. Regressões text-shaping-latin EQUAL 0,8800 e inline-breaks
+EQUAL 0,9180. Essa comparação visual não substitui a conformance de
+segmentação, coberta pelo corpus Unicode nos testes de base.
+
+`html-tables-rtl`, com --document-mode: EQUAL 0,9568, sem falhas locais ou
+operacionais. Na mesma execução, CSS-tables EQUAL 0,9696 e tables-height
+EQUAL 0,9552; tables-layout conserva DIFFERENT 0,7555 e duas checagens locais.
+
+`layout-replaced-display`, com --document-mode: EQUAL 0,9717, sem falhas
+locais/operacionais. O fixture quirks de imagens em células conserva
+EQUAL 0,9723 na mesma execução.
+
+`layout-display-blockification`, com --document-mode: EQUAL 0,9628,
+zero falhas locais/operacionais. Static-inline conserva EQUAL 0,9604;
+CSS-tables 0,9696, table-fixup 0,9685 e tables-positioned 0,9033, todos EQUAL.
+`effects-positioned-floats` DIFFERENT 0,9762, duas checagens locais, sem
+falhas operacionais: float sob relativo com z-index auto é pintado antes
+do fundo desse ancestral. O fixture usa float comum e acompanha a etapa 9.
+
+`layout-css-table-fixup`, com --document-mode: EQUAL 0,9685, sem falhas
+locais/operacionais. Na mesma execução, layout-css-tables 0,9696,
+inline-block-split 0,9383 e html-tables-positioned 0,9033, todos EQUAL.
+
+`layout-css-tables`, com --document-mode: EQUAL 0,9696, sem falhas locais
+ou operacionais. Na mesma execução, html-tables-height EQUAL 0,9552 e
+html-tables-positioned EQUAL 0,9033.
+
+Com --document-mode, `layout-empty-inline` EQUAL 0,9734; o correspondente
+quirks `html-quirks-empty-inline` DIFFERENT 0,9640, quatro checagens locais.
+O Firefox medido preserva a altura de spans vazios com margem horizontal;
+a tbox segue a supressão de Quirks §3.3 e dos casos WPT. Zero falhas
+operacionais. Inline-flow, inline-breaks e inline-block-split conservam EQUAL.
+
+Com --document-mode, `html-quirks-nowrap-cells` EQUAL 0,9646 e
+`html-tables-width-preference` EQUAL 0,9701, sem falhas locais/operacionais.
+Na mesma execução, html-tables-positioned passa com 0,9033 e
+html-tables-height com 0,9552. Html-tables-layout conserva DIFFERENT 0,7555,
+duas checagens locais; esse resultado continua pendente.
+
+`html-quirks-image-cells`, com --document-mode: EQUAL, SSIM 0,9723,
+zero falhas locais/operacionais. Imagens inline/inline-block, wrappers,
+largura definida e WBR distinguem medição de quebra final.
+
+`layout-inline-breaks`, com os dois painéis WBR: EQUAL, SSIM 0,9180,
+zero falhas locais/operacionais.
+Na mesma execução, layout-inline-flow EQUAL 0,9569 e layout-floats EQUAL
+0,9230. Layout-positioning conserva DIFFERENT 0,8272 com uma checagem local,
+e html-tables-layout conserva DIFFERENT 0,7555 com duas.
+
+`html-quirks-height`, com --document-mode: EQUAL, SSIM 0,9637, zero falhas
+locais/operacionais. O modo legado permanece em no-quirks e não é uma
+medição dessa regra. Os painéis de decoração e cor de tabela também passam.
+A execução dirigida conservou layout-inline-flow
+EQUAL 0,9569 e html-tables-height EQUAL 0,9592.
+`html-quirks-empty-tables`, com --document-mode: DIFFERENT, SSIM 0,9717,
+uma checagem local e zero falhas operacionais. O Firefox oculta a área de
+padding e a grade vazia com caption; a tbox preserva padding e usa caption
+como impedimento, conforme a interpretação de Quirks §3.10 registrada nas
+[decisões](../dev/decisoes.md#colapso-de-tabela-vazia-em-quirks-2026-12-03).
+
+`layout-overflow-axes`: EQUAL, SSIM 0,9551 e zero falhas locais/operacionais.
+As áreas sem texto isolam a geometria do recorte por eixo. A mesma execução
+confirmou inline-block-split, scroll-horizontal e scrollbars, todos EQUAL.
+
+`layout-inline-block-split`: EQUAL, SSIM 0,9383 e zero falhas locais/operacionais.
+
+`layout-scroll-horizontal`: EQUAL, SSIM 0,9044, zero falhas locais/operacionais,
+após acrescentar dois painéis de sticky com view rectangle ampliada.
+O fixture compara origens e recorte; deltas e barras são exercitados no contexto.
+`layout-scrollbars` com scroll/auto sem excesso continua EQUAL, SSIM 0,8312,
+zero falhas locais/operacionais.
+O isolamento dos itens Grid corrigiu também `layout-floats`: EQUAL,
+SSIM 0,9230 e zero falhas locais/operacionais (antes: 29 falhas locais).
+
+Tabelas: `html-tables-positioned` EQUAL, SSIM 0,8924, zero falhas
+locais/operacionais, com alinhamento UA, box-sizing UA/autor e mínimo de tabela auto.
+`html-tables-layout` permanece DIFFERENT, SSIM 0,7555, duas checagens locais
+reprovadas e zero falhas operacionais; não é aprovação integral de tabelas.
+`html-tables-height`: EQUAL, SSIM 0,9552 e zero falhas locais/operacionais,
+com alturas px/percentuais, spans, captions fora da grade, padding,
+conteúdo excedente, tabela vazia, ordem thead/tfoot e baseline de células.
+`html-tables-captions`: DIFFERENT, SSIM 0,9520, três checagens locais e zero
+falhas operacionais. A tbox desenha os quatro captions; o Firefox medido
+desenha somente o primeiro. Esse limite do Gecko é registrado também no
+[rascunho CSS Tables 3](https://drafts.csswg.org/css-tables-3/#caption-side-property)
+e não justifica remover o suporte exigido em CSS 2.2.
+
+Após a contribuição de line-height do bloco (strut), `layout-absolute-width`
+passa: EQUAL, SSIM 0,9525, zero falhas locais/operacionais. A primeira captura
+tinha larguras corretas e barras de duas linhas contíguas; a altura mínima
+da linha agora separa as barras como na referência. Regressões dirigidas:
+layout-inline-flow EQUAL 0,9569; layout-margins EQUAL 0,9478;
+layout-static-inline EQUAL 0,9604. Text-spacing permanece DIFFERENT
+0,8849 com uma checagem local; lists-markers DIFFERENT 0,7886 com 12,
+incluindo o limite conhecido do marcador outside ampliado.
+
+`layout-absolute-height`: EQUAL, SSIM 0,9472 e zero falhas locais/operacionais.
+As duas padding boxes automáticas posicionam os filhos por bottom e por
+percentuais corretamente, inclusive sob transform.
+Com as duas amostras de posição estática LTR/RTL, continua EQUAL:
+SSIM 0,9363, zero falhas locais/operacionais.
+`layout-static-inline`: EQUAL, SSIM 0,9633, zero falhas locais/operacionais.
+`layout-margins` com auto horizontal/max-width/RTL: EQUAL, SSIM 0,9478,
+zero falhas locais/operacionais.
+`layout-static-inline` com relativo LTR/RTL: EQUAL, SSIM 0,9604 e zero
+falhas locais/operacionais.
+
+`layout-positioning` ampliado com margens auto/excesso RTL/bottom intrínseco:
+DIFFERENT, SSIM 0,8272, uma checagem local reprovada e zero falhas operacionais.
+As três amostras novas têm a geometria esperada; texto relativo quebra em
+duas linhas na tbox e há deslocamento vertical de 2px nas amostras inferiores.
+
+`layout-margins`, pares de sinais: EQUAL, SSIM 0,9762, zero checagens locais
+reprovadas e falhas operacionais.
+Ampliado com conjuntos pai/filho, blocos vazios e flow-root: EQUAL,
+SSIM 0,9639 e zero falhas locais/operacionais.
+
+`html-tree-recovery` após retirar a linha de formatação vazia: EQUAL,
+SSIM 0,9018, zero checagens locais reprovadas e falhas operacionais.
+A árvore permanece a mesma; corrigiu-se a altura indevida do segundo cartão.
+`layout-inline-flow`: EQUAL, SSIM 0,9728, zero checagens locais reprovadas e
+falhas operacionais, incluindo br entre blocos e espaços preservados.
+Após acrescentar o espaço com estilo distinto entre inline-blocks, o fixture
+continua EQUAL: SSIM 0,9301 e zero falhas locais/operacionais.
+
+## Complemento de validação em supports — 2026-12-03
+
+`cascade-supports` ampliado: os três novos casos (width inválido, keyword
+revert-layer e cor inválida posterior) aparecem verdes nos dois renders.
+DIFFERENT, SSIM 0,6945, três checagens locais reprovadas, zero falhas
+operacionais. Persistem divergências conhecidas das condições de impressão
+e preserve-3d e deslocamentos de altura de linha. Não é aprovação visual
+integral nem certificação dessas famílias.
+
+```sh
+build/tests/tbox_cmp --output /tmp/tbox-supports-cmp tests/assets cascade-supports
+```
+
+## Complemento de viewport lógico — 2026-12-03
+
+`units-lengths` ampliado: a barra 20vi tem 160px nos dois renderizadores,
+mesmo no descendente vertical de raiz horizontal. SSIM 0,8318, uma checagem
+local reprovada e zero falhas operacionais; DIFFERENT por deslocamento
+vertical acumulado de texto/barras, não por escolha do eixo. O fixture
+anterior, sem esse trecho, permanece no inventário histórico abaixo.
+
+```sh
+build/tests/tbox_cmp --output /tmp/tbox-logical-viewport-cmp tests/assets units-lengths
+```
+
+## Complemento de funções angulares — 2026-12-03
+
+`units-math-trig` ampliado com `round(abs(-.24turn), 10deg)` produz os
+mesmos gradientes de 90deg nos dois renderizadores. Continua DIFFERENT
+na comparação geral: SSIM 0,6913, 15 checagens locais reprovadas e zero
+falhas operacionais. As capturas mostram diferenças de altura/linha já
+registradas para este fixture, sem mudar a tolerância. Reprodução:
+
+```sh
+build/tests/tbox_cmp --output /tmp/tbox-math-angle-cmp tests/assets units-math-trig
+```
+
+## Verificação dirigida de rollback — 2026-12-03
+
+`cascade-rollback`, Debug, Firefox 161.0 headless, 800×600: EQUAL na
+tolerância do comparador, SSIM 0,7089, zero checagens locais reprovadas e
+zero falhas operacionais. Capturas mostram verde após rollback e bold da
+UA; continuam diferenças de linha/altura e fundo de canvas. A primeira
+captura expôs defaults UA ausentes para blocos semânticos; esses defaults
+foram explicitados, sem alterar a tolerância do comparador. Reprodução:
+
+```sh
+build/tests/tbox_cmp --output /tmp/tbox-rollback-cmp tests/assets cascade-rollback
+```
+
+## Verificação dirigida de nesting e camadas — 2026-12-03
+
+Build Debug, Firefox 161.0 headless, 800×600. Capturas revisadas visualmente:
+ordem de declarações e especificidade dão o texto verde em nesting; a borda
+normal e o texto important do fixture de camadas ficam verdes nos dois
+renderizadores. A borda padrão do fixture define largura/estilo, permitindo
+que a cor em camada seja efetivamente exercitada. Scope dentro de estilo
+mantém o limite sem destaque, e a primeira menção ativa da camada
+condicional dá texto verde a 800px nos dois renderizadores.
+
+| Fixture | Veredito | SSIM | Checagens locais reprovadas |
+|---|---|---:|---:|
+| `cascade-nesting` (incluindo scope aninhado) | EQUAL | 0,7364 | 0 |
+| `cascade-layers-sources` (incluindo media inativo) | EQUAL | 0,7824 | 0 |
+
+Zero falhas operacionais. EQUAL é tolerância do comparador; persistem
+diferenças pequenas de altura/linha e fundo de canvas, sem certificação
+geral de nesting/cascata. Reprodução:
+
+```sh
+build/tests/tbox_cmp --output /tmp/tbox-scope-nesting-cmp tests/assets cascade-nesting
+build/tests/tbox_cmp --output /tmp/tbox-conditional-layers-cmp tests/assets cascade-layers-sources
+```
+
+## Verificação dirigida de seletores — 2026-12-03
+
+Build Debug, Firefox 161.0 headless, 800×600, fontes do ambiente. Capturas
+revisadas visualmente; ambos os renderizadores selecionam as mesmas cores,
+bordas e destaques dos casos mostrados.
+
+| Fixture | Veredito | SSIM | Checagens locais reprovadas |
+|---|---|---:|---:|
+| `selectors-functional` | EQUAL | 0,7890 | 0 |
+| `selectors-nth-filter` | DIFFERENT | 0,8719 | 1 |
+
+No segundo, permanece deslocamento vertical pequeno nas caixas; a contagem
+filtrada escolhe as mesmas linhas. EQUAL é tolerância do comparador, sem
+identidade pixel a pixel ou conformidade geral. Zero falhas operacionais.
+
+```sh
+build/tests/tbox_cmp --output /tmp/tbox-functional-cmp tests/assets selectors-functional
+build/tests/tbox_cmp --output /tmp/tbox-nth-cmp tests/assets selectors-nth-filter
+```
+
+## Verificação dirigida de recuperação HTML — 2026-12-03
+
+`html-tree-recovery`, Build Debug, Firefox 161.0 headless, 800×600,
+sans-serif pelo Fontconfig do ambiente: DIFFERENT, SSIM 0,7581 e seis
+checagens locais reprovadas, sem falhas operacionais. Texto, ordem de
+formatação cruzada e conteúdo movido para antes da tabela aparecem nos
+dois renderizadores. O segundo cartão fica mais alto no tbox: um inline
+que só contém whitespace entre parágrafos ganha uma linha anônima. Uma
+árvore explícita válida reproduz o mesmo espaço extra, sem depender da
+recuperação do parser (ver débito técnico). Não é paridade visual completa.
+
+Comparação de árvores dirigida, separada das imagens: 82 casos HTML
+aplicáveis de `adoption01.dat`, `adoption02.dat`, `tables01.dat`,
+`inbody01.dat` e `blocks.dat` do Web Platform Tests passaram. Foram excluídos
+casos de namespaces, contextos externos de fragmento e elementos obsoletos
+fora do escopo. Não representa execução completa de WPT nem certificação
+de conformidade. Reprodução da captura:
+
+```sh
+build/tests/tbox_cmp --output /tmp/tbox-tree-recovery-cmp tests/assets html-tree-recovery
+```
+
 ## Verificação dirigida de controles desativados — 2026-10-23
 
 `forms-disabled`, Build Debug, Firefox 158.0 headless, 800×600: DIFFERENT,

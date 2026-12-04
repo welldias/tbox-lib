@@ -1,0 +1,38 @@
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quirks percentage height</title>
+<style>
+body { margin:20px; font:14px/20px sans-serif; color:#123456; }
+h1 { margin:0 0 16px; font-size:24px; line-height:30px; }
+.grid { display:grid; grid-template-columns:220px 220px 220px; gap:18px; }
+p { margin:0 0 6px; }
+.host { position:relative; width:210px; height:100px; border:1px solid #aab; }
+i { display:block; width:40px; height:50%; background:#238653; }
+.edges main { padding:6px; border:1px solid #456; }
+.relative main { position:relative; }
+.definite main { height:60px; }
+.atomic main { display:inline-block; }
+.stop main { position:absolute; }
+.decorate .host { text-decoration:underline; }
+.decorate table { border-spacing:0; }
+.decorate td { padding:0; }
+.color .host { color:#c43e3e; }
+.color table { width:100px; border:2px solid currentColor; border-spacing:0; }
+.color td { padding:0; }
+</style>
+</head>
+<body>
+<h1>Quirks percentage height</h1>
+<div class="grid">
+<section><p>Skip two automatic ancestors</p><div class="host"><article><main><i></i></main></article></div></section>
+<section class="edges"><p>Automatic ancestor with edges</p><div class="host"><article><main><i></i></main></article></div></section>
+<section class="relative"><p>Relative automatic ancestor</p><div class="host"><article><main><i></i></main></article></div></section>
+<section class="definite"><p>Stop at a defined height</p><div class="host"><article><main><i></i></main></article></div></section>
+<section class="atomic"><p>Inside an automatic inline-block</p><div class="host"><article><main><i></i></main></article></div></section>
+<section class="stop"><p>Stop at an absolute ancestor</p><div class="host"><article><main><i></i></main></article></div></section>
+<section class="decorate"><p>Decoration stops at the table</p><div class="host">Outside<table><tr><td>Inside</td></tr></table></div></section>
+<section class="color"><p>Table color comes from the body</p><div class="host">Outside<table><tr><td>Inside</td></tr></table></div></section>
+</div>
+</body>
+</html>

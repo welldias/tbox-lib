@@ -29,12 +29,16 @@ typedef struct tbox_text_measurer {
 
 void tbox_text_measurer_init(tbox_text_measurer *measurer, const tbox_font_face *face, double letter_spacing, const char *data, size_t length);
 
-/* Measures `data` as if every codepoint were `substitute` (a password
- * mask), shaped as such. */
+/* Measures one `substitute` per extended grapheme (a password mask).
+ * Prefix offsets still refer to codepoints in the original data. */
 void tbox_text_measurer_init_masked(tbox_text_measurer *measurer, const tbox_font_face *face, double letter_spacing, const char *data, size_t length, uint32_t substitute);
 
 /* Advances one codepoint; returns the new `at` (`length` once done). */
 size_t tbox_text_measurer_step(tbox_text_measurer *measurer);
+
+/* Advances to the next extended grapheme boundary, accumulating the same
+ * prefix widths. Starts at a grapheme boundary. */
+size_t tbox_text_measurer_step_grapheme(tbox_text_measurer *measurer);
 
 /* The width of the whole text, without stepping. */
 double tbox_text_measurer_total(const tbox_text_measurer *measurer);
@@ -54,6 +58,10 @@ typedef enum tbox_font_direction {
     TBOX_FONT_DIRECTION_LTR,
     TBOX_FONT_DIRECTION_RTL,
 } tbox_font_direction;
+
+/* Prefixes within shaping in an explicit bidi direction, including the
+ * actual advances of mirrored glyphs. */
+void tbox_text_measurer_init_direction(tbox_text_measurer *measurer, const tbox_font_face *face, double letter_spacing, const char *data, size_t length, tbox_font_direction direction);
 
 /* Shapes `text` (docs/09-texto-e-fontes.md, "Shaping") into glyphs
  * allocated in `arena`, at x = origin_x + their pen position and cluster =

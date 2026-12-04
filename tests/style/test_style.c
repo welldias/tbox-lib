@@ -50,10 +50,14 @@ int tbox_test_style_at_rules_run(void);
 int tbox_test_grid_style_run(void);
 int tbox_test_text_paint_run(void);
 int tbox_test_motion_run(void);
+int tbox_test_style_rollback_run(void);
+int tbox_test_style_math_types_run(void);
+int tbox_test_style_validation_run(void);
+int tbox_test_style_display_run(void);
 
 int tbox_test_style_run(void) {
     style_arena = tbox_arena_create(0);
-    int failures = tbox_test_style_at_rules_run();
+    int failures = tbox_test_style_at_rules_run() + tbox_test_style_rollback_run() + tbox_test_style_math_types_run() + tbox_test_style_validation_run() + tbox_test_style_display_run();
 
     /* 1: an explicit property beats the initial value. */
     {
@@ -1441,8 +1445,8 @@ int tbox_test_style_run(void) {
         tbox_style parent          = resolve_node(sheet, div, NULL);
         tbox_style child           = resolve_node(sheet, p, &parent);
         TBOX_TEST_ASSERT(parent.font_weight_bold && !child.font_weight_bold);
-        TBOX_TEST_ASSERT(parent.overflow_y == TBOX_STYLE_OVERFLOW_Y_HIDDEN);
-        TBOX_TEST_ASSERT(child.overflow_y == TBOX_STYLE_OVERFLOW_Y_AUTO);
+        TBOX_TEST_ASSERT(parent.overflow_y == TBOX_STYLE_OVERFLOW_Y_CLIP);
+        TBOX_TEST_ASSERT(child.overflow_y == TBOX_STYLE_OVERFLOW_Y_SCROLL);
         TBOX_TEST_ASSERT(parent.border_style == TBOX_STYLE_BORDER_STYLE_NONE && parent.border_width == 2.0);
         TBOX_TEST_ASSERT(child.border_style == TBOX_STYLE_BORDER_STYLE_NONE);
         TBOX_TEST_ASSERT(child.outline_style == TBOX_STYLE_BORDER_STYLE_NONE);
@@ -2259,7 +2263,7 @@ int tbox_test_style_run(void) {
             "p { overflow: auto; overflow-x: clip; tab-size: 20px; list-style-position: outside; }");
         tbox_style parent = resolve_node(sheet, div, NULL);
         tbox_style child  = resolve_node(sheet, p, &parent);
-        TBOX_TEST_ASSERT(parent.overflow_x == TBOX_STYLE_OVERFLOW_Y_HIDDEN && parent.overflow_y == TBOX_STYLE_OVERFLOW_Y_AUTO);
+        TBOX_TEST_ASSERT(parent.overflow_x == TBOX_STYLE_OVERFLOW_Y_HIDDEN && parent.overflow_y == TBOX_STYLE_OVERFLOW_Y_SCROLL);
         TBOX_TEST_ASSERT(child.overflow_x == TBOX_STYLE_OVERFLOW_Y_HIDDEN && child.overflow_y == TBOX_STYLE_OVERFLOW_Y_AUTO);
         TBOX_TEST_ASSERT(parent.visibility_hidden && parent.visibility_collapse);
         TBOX_TEST_ASSERT(child.word_break_keep_all && !child.word_break_all);
@@ -3149,7 +3153,7 @@ int tbox_test_style_run(void) {
             { "abs(-12px)", 12 }, { "abs(2em - 40px)", 8 },
             { "calc(abs(-2) * 10px)", 20 }, { "calc(sign(-2px) * 10px)", -10 },
             { "calc(sign(2em - 40px) * 10px)", -10 }, { "calc(sign(0) * 10px)", 0 },
-            { "calc(sign(2) * abs(-5px))", 5 }, { "hypot(30px, 40px)", 50 },
+            { "calc(sign(2) * abs(-5px))", 5 }, { "calc(sign(2deg) * 1px)", 1 }, { "hypot(30px, 40px)", 50 },
             { "hypot(-30px, 40px, 120px)", 130 }, { "hypot(3em, 64px)", 80 },
             { "hypot(0.5in, -4em)", 80 }, { "hypot(abs(-30px), 40px)", 50 },
             { "calc(pi * 10px)", 31.41592653589793 },
@@ -3173,7 +3177,7 @@ int tbox_test_style_run(void) {
         static const char *const invalid[] = {
             "abs()", "abs(1px, 2px)", "sign(1px)", "abs(-25%)", "hypot(3px, 4)",
             "hypot(3px, 4%)", "hypot(clamp(1px, 50%, 100px), 4px)", "abs(1e999px)",
-            "pi", "e", "calc(pie * 1px)", "calc(2pi * 1px)", "calc(sign(2deg) * 1px)",
+            "pi", "e", "calc(pie * 1px)", "calc(2pi * 1px)",
         };
         for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
             char css[256];
@@ -3959,7 +3963,7 @@ int tbox_test_style_run(void) {
         tbox_string_view bogus = tbox_string_view_from_cstr("@@ not a value (");
         for (size_t i = 0; tbox_css_supported_property(i) != NULL; i++) {
             tbox_string_view name = tbox_string_view_from_cstr(tbox_css_supported_property(i));
-            bool rejected = !tbox_style_opentype_declaration_valid(name, bogus) || !tbox_style_paint_declaration_valid(name, bogus) ||
+            bool rejected = !tbox_style_values_declaration_valid(name, bogus) || !tbox_style_opentype_declaration_valid(name, bogus) || !tbox_style_paint_declaration_valid(name, bogus) ||
                             !tbox_style_motion_declaration_valid(name, bogus) || !tbox_style_composition_declaration_valid(name, bogus) ||
                             !tbox_style_inline_declaration_valid(name, bogus) || !tbox_style_svg_declaration_valid(name, bogus);
             if (rejected && !tbox_style_declaration_checked(name)) {
@@ -3969,7 +3973,7 @@ int tbox_test_style_run(void) {
         }
         for (size_t i = 0; tbox_style_checked_property(i) != NULL; i++) {
             tbox_string_view name = tbox_string_view_from_cstr(tbox_style_checked_property(i));
-            bool rejected = !tbox_style_opentype_declaration_valid(name, bogus) || !tbox_style_paint_declaration_valid(name, bogus) ||
+            bool rejected = !tbox_style_values_declaration_valid(name, bogus) || !tbox_style_opentype_declaration_valid(name, bogus) || !tbox_style_paint_declaration_valid(name, bogus) ||
                             !tbox_style_motion_declaration_valid(name, bogus) || !tbox_style_composition_declaration_valid(name, bogus) ||
                             !tbox_style_inline_declaration_valid(name, bogus) || !tbox_style_svg_declaration_valid(name, bogus);
             if (!rejected || !tbox_style_declaration_checked(name) || (i > 0 && strcmp(tbox_style_checked_property(i - 1), tbox_style_checked_property(i)) >= 0)) {
@@ -3977,7 +3981,7 @@ int tbox_test_style_run(void) {
                 failures++;
             }
         }
-        TBOX_TEST_ASSERT(!tbox_style_declaration_checked(tbox_string_view_from_cstr("color")) && !tbox_style_declaration_checked(tbox_string_view_from_cstr("mas")));
+        TBOX_TEST_ASSERT(tbox_style_declaration_checked(tbox_string_view_from_cstr("color")) && !tbox_style_declaration_checked(tbox_string_view_from_cstr("mas")));
         TBOX_TEST_ASSERT(tbox_style_declaration_checked(tbox_string_view_from_cstr("-WEBKIT-mask")) && tbox_style_declaration_checked(tbox_string_view_from_cstr(" Fill ")));
     }
 

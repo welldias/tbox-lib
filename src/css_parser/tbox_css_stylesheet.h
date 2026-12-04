@@ -13,6 +13,17 @@ typedef struct tbox_css_named_rule {
     struct tbox_css_named_rule *next;
 } tbox_css_named_rule;
 
+typedef struct tbox_css_layer_node {
+    tbox_string_view name; /* empty: anonymous */
+    size_t parent; /* 0: origin root; otherwise local index + 1 */
+    unsigned rank;
+} tbox_css_layer_node;
+
+typedef struct tbox_css_layer_event {
+    size_t layer; /* local node index + 1, includes repeated mentions */
+    const tbox_css_media_condition *media;
+} tbox_css_layer_event;
+
 struct tbox_css_property_rule {
     tbox_string_view name, syntax, initial;
     bool inherits;
@@ -28,7 +39,7 @@ struct tbox_css_property_rule {
 typedef struct tbox_css_rule_bucket {
     bool used;                          /* false: an empty slot */
     tbox_css_simple_selector_kind kind; /* TYPE, ID or CLASS */
-    tbox_string_view name;              /* TYPE: compared ASCII case-insensitively */
+    tbox_string_view name;              /* compared ASCII case-insensitively; matcher filters standards-mode id/class */
     size_t *rulesets;
     size_t count;
     size_t last; /* while building: the last ruleset added + 1 */
@@ -75,6 +86,14 @@ struct tbox_css_stylesheet {
     size_t keyframes_count;
     tbox_css_property_rule *properties;
     tbox_css_named_rule *counter_styles;
+    const tbox_css_layer_node *layers;
+    size_t layer_count;
+    const tbox_css_layer_event *layer_events;
+    size_t layer_event_count;
+    bool conditional_layers;
+    const unsigned *linked_layers; /* private source-set rank map, indexed by local rank */
+    double layer_width, layer_height;
+    bool layer_reduced_motion;
 };
 
 /* Type checking/computation shared by registration validation and var().

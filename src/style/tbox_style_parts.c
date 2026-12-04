@@ -79,7 +79,9 @@ static unsigned tbox_style_control_parts_of(const tbox_html_node *node) {
  * too, whatever element it is. */
 static unsigned tbox_style_parts_of(const tbox_html_node *node, const tbox_style *style) {
     unsigned parts = tbox_style_control_parts_of(node);
-    if (style->overflow_y == TBOX_STYLE_OVERFLOW_Y_AUTO && style->scrollbar_width != TBOX_STYLE_SCROLLBAR_WIDTH_NONE)
+    if ((style->overflow_y == TBOX_STYLE_OVERFLOW_Y_AUTO || style->overflow_x == TBOX_STYLE_OVERFLOW_Y_AUTO ||
+        style->overflow_y == TBOX_STYLE_OVERFLOW_Y_SCROLL || style->overflow_x == TBOX_STYLE_OVERFLOW_Y_SCROLL) &&
+        style->scrollbar_width != TBOX_STYLE_SCROLLBAR_WIDTH_NONE)
         parts |= TBOX_STYLE_PART_BIT(TBOX_STYLE_PART_SCROLLBAR_TRACK) | TBOX_STYLE_PART_BIT(TBOX_STYLE_PART_SCROLLBAR_THUMB) |
                  TBOX_STYLE_PART_BIT(TBOX_STYLE_PART_SCROLLBAR_THUMB_HOVER) | TBOX_STYLE_PART_BIT(TBOX_STYLE_PART_SCROLLBAR_THUMB_ACTIVE);
     /* A box the user may resize has the handle. */
@@ -98,6 +100,7 @@ static void tbox_style_part_copy(const tbox_style *from, tbox_style_part_style *
     to->width            = from->width;
     to->height           = from->height;
     to->min_height       = from->min_height;
+    to->min_width        = from->min_width;
     for (size_t i = 0; i < 4; i++)
         to->margin[i] = from->margin[i];
     to->color            = from->color;

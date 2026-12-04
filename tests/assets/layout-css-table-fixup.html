@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Anonymous CSS table wrappers</title>
+<style>
+body { margin:20px; font:14px/20px sans-serif; color:#123456; }
+h1 { margin:0 0 18px; font-size:24px; line-height:30px; }
+.grid { display:grid; grid-template-columns:220px 220px 220px; gap:18px; }
+section { height:180px; }
+p { margin:0 0 10px; }
+.host { width:190px; }
+.table { display:table; width:190px; border-spacing:3px; border:1px solid #234; }
+.row { display:table-row; }
+.cell { display:table-cell; width:60px; height:30px; padding:0; background:#286e98; color:white; }
+.cell+.cell { background:#238653; }
+.block { display:block; width:40px; height:20px; background:#286e98; }
+.block+.block { background:#238653; }
+.column { display:table-column; }
+.column div { height:70px; width:140px; background:red; }
+.inline { display:inline; }
+</style>
+</head>
+<body>
+<h1>Anonymous CSS table wrappers</h1>
+<div class="grid">
+<section><p>Cells without an explicit row</p><div class="table"><div class="cell">A</div><div class="cell">B</div></div></section>
+<section><p>Row without an explicit cell</p><div class="table"><div class="row"><div class="block"></div><div class="block"></div></div></div></section>
+<section><p>Row without a table parent</p><div class="host"><div class="row"><div class="cell">A</div><div class="cell">B</div></div></div></section>
+<section><p>Cells without row or table</p><div class="host"><div class="cell">A</div> <i hidden></i> <div class="cell">B</div></div></section>
+<section><p>Column descendants stay hidden</p><div class="table"><div class="column"><div></div></div><div class="row"><div class="cell">Visible</div></div></div></section>
+<section><p>Row inside an inline parent</p><div class="host"><span class="inline">Text <span class="row"><span class="cell">Cell</span></span> after</span></div></section>
+</div>
+</body>
+</html>

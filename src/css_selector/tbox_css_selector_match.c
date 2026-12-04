@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "base/tbox_string.h"
+#include "css_parser/tbox_css_parser.h"
+#include "css_parser/tbox_css_nesting.h"
 #include "html_parser/tbox_html_node.h"
 
 /* Current hover target for the "hover" PSEUDO, set by
@@ -70,72 +72,71 @@ static bool tbox_css_selector_has_same_type_sibling(const tbox_html_node *node, 
     return false;
 }
 
-/* Parse the useful CSS an+b forms without allocating: odd/even, an+b and
- * a positive index. Reject malformed expressions instead of matching them. */
-static bool tbox_css_selector_parse_nth(tbox_string_view argument, int64_t *a, int64_t *b) {
-    char value[96];
-    size_t length = 0;
-    for (size_t i = 0; i < argument.size; i++) {
-        char ch = argument.data[i];
-        if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f') continue;
-        if (length + 1 >= sizeof(value)) return false;
-        value[length++] = ch >= 'A' && ch <= 'Z' ? (char)(ch + ('a' - 'A')) : ch;
-    }
-    value[length] = '\0';
-    if (strcmp(value, "odd") == 0) { *a = 2; *b = 1; return true; }
-    if (strcmp(value, "even") == 0) { *a = 2; *b = 0; return true; }
-    if (length == 0) return false;
+typedef struct tbox_css_nesting_match {
+    const tbox_css_nesting *nesting;
+    const tbox_html_node *node;
+    bool matched, contextual;
+    struct tbox_css_nesting_match *next;
+} tbox_css_nesting_match;
 
-    size_t n_pos = 0;
-    while (n_pos < length && value[n_pos] != 'n') n_pos++;
-    size_t cursor = 0;
-    int64_t sign = 1;
-    if (value[cursor] == '+' || value[cursor] == '-') {
-        if (value[cursor] == '-') sign = -1;
-        cursor++;
+typedef struct tbox_css_match_state {
+    bool initialized;
+    tbox_arena arena;
+    tbox_css_nesting_match **buckets;
+} tbox_css_match_state;
+
+static bool tbox_css_selector_match_impl(const tbox_css_selector *selector, const tbox_html_node *node,
+    const tbox_html_node *root, bool *contextual, tbox_css_match_state *state);
+
+static bool tbox_css_selector_matches_nesting(const tbox_css_nesting *nesting, const tbox_html_node *node,
+    const tbox_html_node *root, bool *contextual, tbox_css_match_state *state) {
+    if (nesting == NULL) return root != NULL ? node == root :
+        node->parent != NULL && node->parent->type == TBOX_HTML_NODE_DOCUMENT;
+    if (!state->initialized) {
+        state->initialized = true;
+        state->arena = tbox_arena_create(0);
+        state->buckets = tbox_arena_alloc_zero(&state->arena, 128 * sizeof(*state->buckets));
     }
-    int64_t number = 0;
-    size_t digits = cursor;
-    size_t limit = n_pos < length ? n_pos : length;
-    while (cursor < limit && value[cursor] >= '0' && value[cursor] <= '9') {
-        int64_t digit = value[cursor++] - '0';
-        if (number > (INT32_MAX - digit) / 10) return false;
-        number = number * 10 + digit;
+    size_t slot = (((uintptr_t)nesting >> 4) ^ ((uintptr_t)node >> 4)) & 127;
+    for (const tbox_css_nesting_match *at = state->buckets != NULL ? state->buckets[slot] : NULL; at != NULL; at = at->next)
+        if (at->nesting == nesting && at->node == node) {
+            if (contextual != NULL && at->contextual) *contextual = true;
+            return at->matched;
+        }
+    bool reads_context = false, matched = false;
+    for (size_t i = 0; i < nesting->count && !matched; i++)
+        matched = tbox_css_selector_match_impl(&nesting->selectors[i], node, root, &reads_context, state);
+    if (contextual != NULL && reads_context) *contextual = true;
+    if (state->buckets != NULL) {
+        tbox_css_nesting_match *entry = tbox_arena_alloc(&state->arena, sizeof(*entry));
+        if (entry != NULL) {
+            *entry = (tbox_css_nesting_match){nesting, node, matched, reads_context, state->buckets[slot]};
+            state->buckets[slot] = entry;
+        }
     }
-    if (cursor != limit) return false;
-    if (n_pos == length) {
-        if (digits == cursor) return false;
-        *a = 0;
-        *b = sign * number;
-        return true;
-    }
-    *a = sign * (digits == cursor ? 1 : number);
-    cursor = n_pos + 1;
-    if (cursor == length) { *b = 0; return true; }
-    if (value[cursor] != '+' && value[cursor] != '-') return false;
-    sign = value[cursor++] == '-' ? -1 : 1;
-    if (cursor == length) return false;
-    number = 0;
-    for (; cursor < length; cursor++) {
-        if (value[cursor] < '0' || value[cursor] > '9') return false;
-        int64_t digit = value[cursor] - '0';
-        if (number > (INT32_MAX - digit) / 10) return false;
-        number = number * 10 + digit;
-    }
-    *b = sign * number;
-    return true;
+    return matched;
 }
 
-static bool tbox_css_selector_matches_nth(const tbox_html_node *node, tbox_string_view argument, bool of_type, bool from_end) {
+static bool tbox_css_selector_argument_matches(const tbox_css_simple_selector *item, const tbox_html_node *node,
+    const tbox_html_node *root, bool *contextual, tbox_css_match_state *state) {
+    for (size_t i = 0; i < item->argument_selector_count; i++)
+        if (tbox_css_selector_match_impl(&item->argument_selectors[i], node, root, contextual, state)) return true;
+    return false;
+}
+
+static bool tbox_css_selector_matches_nth(const tbox_html_node *node, const tbox_css_simple_selector *item, bool of_type, bool from_end,
+    const tbox_html_node *root, bool *contextual, tbox_css_match_state *state) {
     if (node->type != TBOX_HTML_NODE_ELEMENT) return false;
     int64_t a, b;
-    if (!tbox_css_selector_parse_nth(argument, &a, &b)) return false;
+    if (!tbox_css_parse_anb(item->pseudo_argument, &a, &b)) return false;
+    if (item->argument_selector_count > 0 && !tbox_css_selector_argument_matches(item, node, root, contextual, state)) return false;
     int64_t index = 1;
     for (const tbox_html_node *sibling = from_end ? node->next_sibling : node->prev_sibling;
          sibling != NULL;
          sibling = from_end ? sibling->next_sibling : sibling->prev_sibling) {
         if (sibling->type == TBOX_HTML_NODE_ELEMENT &&
-            (!of_type || tbox_string_view_equal_ascii_ci(sibling->element.tag_name, node->element.tag_name)))
+            (!of_type || tbox_string_view_equal_ascii_ci(sibling->element.tag_name, node->element.tag_name)) &&
+            (item->argument_selector_count == 0 || tbox_css_selector_argument_matches(item, sibling, root, contextual, state)))
             index++;
     }
     if (a == 0) return index == b;
@@ -172,10 +173,6 @@ static bool tbox_css_selector_token_list_contains_case(tbox_string_view list, tb
         }
     }
     return false;
-}
-
-static bool tbox_css_selector_token_list_contains(tbox_string_view list, tbox_string_view token) {
-    return tbox_css_selector_token_list_contains_case(list, token, false);
 }
 
 /* '|=' : value equals `prefix`, or value equals prefix followed by '-'. */
@@ -228,7 +225,31 @@ static bool tbox_css_selector_pseudo_reads_context(tbox_string_view name) {
     return false;
 }
 
-static bool tbox_css_selector_matches_simple_selector(const tbox_css_simple_selector *item, const tbox_html_node *node, const tbox_html_node *root, bool *contextual) {
+static bool tbox_css_selector_matches_suffix(const tbox_css_simple_selector *items, size_t count,
+    const tbox_html_node *node, const tbox_html_node *root, bool relative, const tbox_html_node *anchor, bool *contextual, tbox_css_match_state *state);
+
+static bool tbox_css_selector_matches_has(const tbox_css_simple_selector *item, const tbox_html_node *node,
+    const tbox_html_node *root, bool *contextual, tbox_css_match_state *state) {
+    if (contextual != NULL) *contextual = true;
+    for (size_t i = 0; i < item->argument_selector_count; i++) {
+        const tbox_css_selector *selector = &item->argument_selectors[i];
+        if (selector->simple_selector_count == 0) continue;
+        tbox_css_combinator leading = selector->simple_selectors[0].combinator_before;
+        bool siblings = leading == TBOX_CSS_COMBINATOR_ADJACENT_SIBLING || leading == TBOX_CSS_COMBINATOR_GENERAL_SIBLING;
+        const tbox_html_node *boundary = siblings ? node->parent : node;
+        const tbox_html_node *candidate = siblings ? node->next_sibling : node->first_child;
+        while (candidate != NULL && candidate != boundary) {
+            if (candidate->type == TBOX_HTML_NODE_ELEMENT && tbox_css_selector_matches_suffix(selector->simple_selectors,
+                selector->simple_selector_count, candidate, root, false, node, contextual, state)) return true;
+            if (candidate->first_child != NULL) { candidate = candidate->first_child; continue; }
+            while (candidate != boundary && candidate->next_sibling == NULL) candidate = candidate->parent;
+            candidate = candidate == boundary ? NULL : candidate->next_sibling;
+        }
+    }
+    return false;
+}
+
+static bool tbox_css_selector_matches_simple_selector(const tbox_css_simple_selector *item, const tbox_html_node *node, const tbox_html_node *root, bool *contextual, tbox_css_match_state *state) {
     if (contextual != NULL && item->kind == TBOX_CSS_SIMPLE_SELECTOR_PSEUDO && tbox_css_selector_pseudo_reads_context(item->name))
         *contextual = true;
     switch (item->kind) {
@@ -240,12 +261,14 @@ static bool tbox_css_selector_matches_simple_selector(const tbox_css_simple_sele
 
     case TBOX_CSS_SIMPLE_SELECTOR_ID: {
         const tbox_html_attribute *id = tbox_css_selector_find_attribute(node, tbox_string_view_make("id", 2));
-        return id != NULL && tbox_string_view_equal(id->value, item->name);
+        bool quirks = tbox_html_document_compat_mode(node->owner_document) == TBOX_HTML_QUIRKS;
+        return id != NULL && tbox_css_selector_value_equal(id->value, item->name, quirks);
     }
 
     case TBOX_CSS_SIMPLE_SELECTOR_CLASS: {
         const tbox_html_attribute *class_attr = tbox_css_selector_find_attribute(node, tbox_string_view_make("class", 5));
-        return class_attr != NULL && tbox_css_selector_token_list_contains(class_attr->value, item->name);
+        bool quirks = tbox_html_document_compat_mode(node->owner_document) == TBOX_HTML_QUIRKS;
+        return class_attr != NULL && tbox_css_selector_token_list_contains_case(class_attr->value, item->name, quirks);
     }
 
     case TBOX_CSS_SIMPLE_SELECTOR_ATTRIBUTE: {
@@ -280,13 +303,24 @@ static bool tbox_css_selector_matches_simple_selector(const tbox_css_simple_sele
     }
 
     case TBOX_CSS_SIMPLE_SELECTOR_PSEUDO:
+        if (tbox_string_view_equal_cstr(item->name, "&"))
+            return tbox_css_selector_matches_nesting(item->nesting, node, root, contextual, state);
+        if (item->functional && tbox_string_view_equal_cstr(item->name, "has"))
+            return tbox_css_selector_matches_has(item, node, root, contextual, state);
+        if (item->functional && (tbox_string_view_equal_cstr(item->name, "is") ||
+            tbox_string_view_equal_cstr(item->name, "where") || tbox_string_view_equal_cstr(item->name, "not"))) {
+            bool matched = false;
+            for (size_t i = 0; i < item->argument_selector_count && !matched; i++)
+                matched = tbox_css_selector_match_impl(&item->argument_selectors[i], node, root, contextual, state);
+            return tbox_string_view_equal_cstr(item->name, "not") ? !matched : matched;
+        }
         /* Structural selectors and the context's current hover/focus nodes
          * are supported here. Other pseudo-classes never match. */
         if (tbox_string_view_equal_cstr(item->name, "scope")) return root != NULL ? node == root :
             node->type == TBOX_HTML_NODE_ELEMENT && node->parent != NULL && node->parent->type == TBOX_HTML_NODE_DOCUMENT;
         if (tbox_string_view_equal_cstr(item->name, "not")) {
             return item->negated_selector != NULL && node->type == TBOX_HTML_NODE_ELEMENT &&
-                   !tbox_css_selector_matches_simple_selector(item->negated_selector, node, root, contextual);
+                   !tbox_css_selector_matches_simple_selector(item->negated_selector, node, root, contextual, state);
         }
         if (tbox_string_view_equal_cstr(item->name, "lang"))
             return tbox_css_selector_matches_lang(node, item->pseudo_argument);
@@ -315,13 +349,13 @@ static bool tbox_css_selector_matches_simple_selector(const tbox_css_simple_sele
                    !tbox_css_selector_has_same_type_sibling(node, false);
         }
         if (tbox_string_view_equal_cstr(item->name, "nth-child"))
-            return tbox_css_selector_matches_nth(node, item->pseudo_argument, false, false);
+            return tbox_css_selector_matches_nth(node, item, false, false, root, contextual, state);
         if (tbox_string_view_equal_cstr(item->name, "nth-of-type"))
-            return tbox_css_selector_matches_nth(node, item->pseudo_argument, true, false);
+            return tbox_css_selector_matches_nth(node, item, true, false, root, contextual, state);
         if (tbox_string_view_equal_cstr(item->name, "nth-last-child"))
-            return tbox_css_selector_matches_nth(node, item->pseudo_argument, false, true);
+            return tbox_css_selector_matches_nth(node, item, false, true, root, contextual, state);
         if (tbox_string_view_equal_cstr(item->name, "nth-last-of-type"))
-            return tbox_css_selector_matches_nth(node, item->pseudo_argument, true, true);
+            return tbox_css_selector_matches_nth(node, item, true, true, root, contextual, state);
         if (tbox_string_view_equal_cstr(item->name, "empty")) {
             if (node->type != TBOX_HTML_NODE_ELEMENT) return false;
             for (const tbox_html_node *child = node->first_child; child != NULL; child = child->next_sibling)
@@ -395,9 +429,9 @@ static bool tbox_css_selector_matches_simple_selector(const tbox_css_simple_sele
     return false;
 }
 
-static bool tbox_css_selector_matches_compound(const tbox_css_simple_selector *items, size_t start, size_t end, const tbox_html_node *node, const tbox_html_node *root, bool *contextual) {
+static bool tbox_css_selector_matches_compound(const tbox_css_simple_selector *items, size_t start, size_t end, const tbox_html_node *node, const tbox_html_node *root, bool *contextual, tbox_css_match_state *state) {
     for (size_t i = start; i < end; i++) {
-        if (!tbox_css_selector_matches_simple_selector(&items[i], node, root, contextual)) {
+        if (!tbox_css_selector_matches_simple_selector(&items[i], node, root, contextual, state)) {
             return false;
         }
     }
@@ -414,7 +448,7 @@ static bool tbox_css_selector_matches_compound(const tbox_css_simple_selector *i
  * one ancestor to the previous compound does not guarantee the rest of the
  * chain resolves from there, so this must keep trying ancestors rather than
  * stopping at the first one that matches). */
-static bool tbox_css_selector_matches_suffix(const tbox_css_simple_selector *items, size_t count, const tbox_html_node *node, const tbox_html_node *root, bool relative, bool *contextual) {
+static bool tbox_css_selector_matches_suffix(const tbox_css_simple_selector *items, size_t count, const tbox_html_node *node, const tbox_html_node *root, bool relative, const tbox_html_node *anchor, bool *contextual, tbox_css_match_state *state) {
     if (relative && node == root) return false;
     if (count == 0) {
         return true;
@@ -428,11 +462,24 @@ static bool tbox_css_selector_matches_suffix(const tbox_css_simple_selector *ite
         compound_start--;
     }
 
-    if (!tbox_css_selector_matches_compound(items, compound_start, count, node, root, contextual)) {
+    if (!tbox_css_selector_matches_compound(items, compound_start, count, node, root, contextual, state)) {
         return false;
     }
     if (compound_start == 0) {
-        return true;
+        if (anchor == NULL) return true;
+        switch (items[0].combinator_before) {
+        case TBOX_CSS_COMBINATOR_CHILD: return node->parent == anchor;
+        case TBOX_CSS_COMBINATOR_ADJACENT_SIBLING: return tbox_css_selector_prev_element_sibling(node) == anchor;
+        case TBOX_CSS_COMBINATOR_GENERAL_SIBLING:
+            for (const tbox_html_node *at = node->prev_sibling; at != NULL; at = at->prev_sibling)
+                if (at == anchor) return true;
+            return false;
+        case TBOX_CSS_COMBINATOR_DESCENDANT:
+            for (const tbox_html_node *at = node->parent; at != NULL; at = at->parent)
+                if (at == anchor) return true;
+            return false;
+        case TBOX_CSS_COMBINATOR_NONE: return false;
+        }
     }
 
     /* A sibling combinator reads the element's position among its
@@ -441,21 +488,21 @@ static bool tbox_css_selector_matches_suffix(const tbox_css_simple_selector *ite
         *contextual = true;
     switch (items[compound_start].combinator_before) {
     case TBOX_CSS_COMBINATOR_CHILD:
-        return tbox_css_selector_matches_suffix(items, compound_start, node->parent, root, relative, contextual);
+        return tbox_css_selector_matches_suffix(items, compound_start, node->parent, root, relative, anchor, contextual, state);
 
     case TBOX_CSS_COMBINATOR_ADJACENT_SIBLING:
-        return tbox_css_selector_matches_suffix(items, compound_start, tbox_css_selector_prev_element_sibling(node), root, relative, contextual);
+        return tbox_css_selector_matches_suffix(items, compound_start, tbox_css_selector_prev_element_sibling(node), root, relative, anchor, contextual, state);
 
     case TBOX_CSS_COMBINATOR_GENERAL_SIBLING:
         for (const tbox_html_node *sibling = tbox_css_selector_prev_element_sibling(node); sibling != NULL;
              sibling = tbox_css_selector_prev_element_sibling(sibling)) {
-            if (tbox_css_selector_matches_suffix(items, compound_start, sibling, root, relative, contextual)) return true;
+            if (tbox_css_selector_matches_suffix(items, compound_start, sibling, root, relative, anchor, contextual, state)) return true;
         }
         return false;
 
     case TBOX_CSS_COMBINATOR_DESCENDANT:
         for (const tbox_html_node *ancestor = node->parent; ancestor != NULL; ancestor = ancestor->parent) {
-            if (tbox_css_selector_matches_suffix(items, compound_start, ancestor, root, relative, contextual)) {
+            if (tbox_css_selector_matches_suffix(items, compound_start, ancestor, root, relative, anchor, contextual, state)) {
                 return true;
             }
             if (relative && ancestor == root) break;
@@ -479,16 +526,18 @@ bool tbox_css_selector_matches_scoped(const tbox_css_selector *selector, const t
     return tbox_css_selector_matches_traced(selector, node, root, NULL);
 }
 
-bool tbox_css_selector_matches_traced(const tbox_css_selector *selector, const tbox_html_node *node, const tbox_html_node *root, bool *contextual) {
+static bool tbox_css_selector_match_impl(const tbox_css_selector *selector, const tbox_html_node *node,
+    const tbox_html_node *root, bool *contextual, tbox_css_match_state *state) {
     if (selector == NULL || node == NULL) return false;
-    bool relative = root != NULL;
-    for (size_t i = 0; i < selector->simple_selector_count; i++) {
-        const tbox_css_simple_selector *item = &selector->simple_selectors[i];
-        if (item->kind == TBOX_CSS_SIMPLE_SELECTOR_PSEUDO &&
-            (tbox_string_view_equal_cstr(item->name, "scope") ||
-             (item->negated_selector != NULL && item->negated_selector->kind == TBOX_CSS_SIMPLE_SELECTOR_PSEUDO && tbox_string_view_equal_cstr(item->negated_selector->name, "scope")))) relative = false;
-    }
-    return tbox_css_selector_matches_suffix(selector->simple_selectors, selector->simple_selector_count, node, root, relative, contextual);
+    bool relative = root != NULL && !tbox_css_selector_names_scope(selector);
+    return tbox_css_selector_matches_suffix(selector->simple_selectors, selector->simple_selector_count, node, root, relative, NULL, contextual, state);
+}
+
+bool tbox_css_selector_matches_traced(const tbox_css_selector *selector, const tbox_html_node *node, const tbox_html_node *root, bool *contextual) {
+    tbox_css_match_state state = {0};
+    bool matched = tbox_css_selector_match_impl(selector, node, root, contextual, &state);
+    if (state.initialized) tbox_arena_destroy(&state.arena);
+    return matched;
 }
 
 static bool tbox_css_selector_scope_bound_matches(const tbox_css_selector *selectors, size_t count,
@@ -518,9 +567,8 @@ static bool tbox_css_selector_scope_instance(const tbox_css_scope *scope, const 
     }
     else start = root->parent != NULL && root->parent->type == TBOX_HTML_NODE_DOCUMENT;
     if (!start) return false;
-    for (const tbox_html_node *n = node; n != NULL; n = n->parent) {
+    for (const tbox_html_node *n = node; n != NULL && n != root; n = n->parent) {
         if (tbox_css_selector_scope_bound_matches(scope->limit, scope->limit_count, n, root, contextual)) return false;
-        if (n == root) break;
     }
     return true;
 }

@@ -19,8 +19,8 @@ typedef enum tbox_html_token_type {
     TBOX_HTML_TOKEN_DOCTYPE,
 } tbox_html_token_type;
 
-/* Raw (not normalized) views into the tokenizer's input buffer. Valid only
- * until the next call to tbox_html_tokenizer_next. */
+/* Views into the tokenizer's input buffer or its arena for replacement
+ * text. Valid only until the next call to tbox_html_tokenizer_next. */
 typedef struct tbox_html_token_attribute {
     tbox_string_view name;
     tbox_string_view value; /* size == 0 for a valueless (boolean) attribute */
@@ -40,6 +40,13 @@ typedef struct tbox_html_token {
 
     /* START_TAG only: true if the tag's source ended in "/>". */
     bool self_closing;
+
+    /* DOCTYPE only. Empty and missing identifiers remain distinct. */
+    tbox_string_view public_identifier;
+    tbox_string_view system_identifier;
+    bool public_identifier_present;
+    bool system_identifier_present;
+    bool force_quirks;
 } tbox_html_token;
 
 #ifdef __cplusplus

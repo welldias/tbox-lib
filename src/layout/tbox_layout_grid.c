@@ -566,7 +566,7 @@ static double tbox_grid_automatic_min(const tbox_layout_grid_item *item, int dim
     tbox_style_length preferred  = dimension == 0 ? s->width : s->height;
     tbox_style_length minimum    = dimension == 0 ? s->min_width : s->min_height;
     tbox_style_overflow overflow = dimension == 0 ? s->overflow_x : s->overflow_y;
-    if (preferred.kind != TBOX_STYLE_LENGTH_AUTO || (minimum.kind == TBOX_STYLE_LENGTH_AUTO && overflow == TBOX_STYLE_OVERFLOW_Y_VISIBLE))
+    if (preferred.kind != TBOX_STYLE_LENGTH_AUTO || (minimum.kind == TBOX_STYLE_LENGTH_AUTO && (overflow == TBOX_STYLE_OVERFLOW_Y_VISIBLE || overflow == TBOX_STYLE_OVERFLOW_Y_CLIP)))
         return intrinsic;
     int start = dimension == 0 ? 3 : 0, end = dimension == 0 ? 1 : 2;
     double edges = tbox_layout_resolve_edge(s->padding[start], 0) + tbox_layout_resolve_edge(s->padding[end], 0) + tbox_style_border_side_width(s, (size_t)start) + tbox_style_border_side_width(s, (size_t)end);
@@ -612,7 +612,7 @@ static tbox_layout_grid_item *tbox_grid_collect(tbox_arena *arena, const tbox_ht
                 tbox_vector words;
                 tbox_vector_init(&words, &scratch, sizeof(tbox_layout_word), 0);
                 tbox_layout_collect_words(arena, child, end, style, styles, fonts, images, content_width, &words);
-                intrinsic = tbox_layout_measure_words(words.data, words.length, tbox_layout_white_space_nowrap(style));
+                intrinsic = tbox_layout_measure_words(&words, tbox_layout_white_space_nowrap(style));
                 tbox_arena_destroy(&scratch);
             } else
                 intrinsic = tbox_layout_intrinsic_outer(arena, child, styles, fonts, images);
@@ -640,13 +640,13 @@ static tbox_layout_grid_item *tbox_grid_collect(tbox_arena *arena, const tbox_ht
 static tbox_style_units tbox_grid_units(const tbox_style *style, int index, tbox_style_units fallback) {
     const tbox_style_grid_units *units = &tbox_style_grid_templates_of(style)->grid_units[index];
     if (units->font_size > 0)
-        return (tbox_style_units){ units->font_size, units->root_font_size, units->viewport_width, units->viewport_height, style->direction_rtl, -1.0, -1.0, tbox_style_zoom(style), TBOX_STYLE_FRAME_NONE, style->ex_ratio, style->ch_ratio };
+        return (tbox_style_units){ units->font_size, units->root_font_size, units->viewport_width, units->viewport_height, style->direction_rtl, -1.0, -1.0, tbox_style_zoom(style), TBOX_STYLE_FRAME_NONE, style->ex_ratio, style->ch_ratio, tbox_style_writing_mode_frame(style->root_writing_mode) };
     return fallback;
 }
 
 double tbox_layout_build_grid(tbox_arena *arena, const tbox_html_node *node, const tbox_style *style, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double content_x, double content_y, double content_width, double content_height, bool height_definite, double min_height, double max_height, tbox_layout_box *box, tbox_layout_positioned_context context) {
     tbox_layout_grid_axis *axes = tbox_arena_alloc_zero(arena, sizeof(tbox_layout_grid_axis) * 2);
-    tbox_style_units units      = { style->font_size, style->root_font_size, context.viewport.width, context.viewport.height, style->direction_rtl, -1.0, -1.0, tbox_style_zoom(style), TBOX_STYLE_FRAME_NONE, style->ex_ratio, style->ch_ratio };
+    tbox_style_units units      = { style->font_size, style->root_font_size, context.viewport.width, context.viewport.height, style->direction_rtl, -1.0, -1.0, tbox_style_zoom(style), TBOX_STYLE_FRAME_NONE, style->ex_ratio, style->ch_ratio, tbox_style_writing_mode_frame(style->root_writing_mode) };
     tbox_style_units track_units[4];
     for (int i = 0; i < 4; i++)
         track_units[i] = tbox_grid_units(style, i, units);
@@ -769,7 +769,7 @@ double tbox_layout_build_grid(tbox_arena *arena, const tbox_html_node *node, con
 tbox_layout_intrinsic tbox_layout_grid_intrinsic(tbox_arena *arena, const tbox_html_node *node, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images) {
     const tbox_style *style     = tbox_layout_style_or_default(styles, node);
     tbox_layout_grid_axis *axes = tbox_arena_alloc_zero(arena, sizeof(tbox_layout_grid_axis) * 2);
-    tbox_style_units units      = { style->font_size, style->root_font_size, 0, 0, style->direction_rtl, -1.0, -1.0, tbox_style_zoom(style), TBOX_STYLE_FRAME_NONE, style->ex_ratio, style->ch_ratio };
+    tbox_style_units units      = { style->font_size, style->root_font_size, 0, 0, style->direction_rtl, -1.0, -1.0, tbox_style_zoom(style), TBOX_STYLE_FRAME_NONE, style->ex_ratio, style->ch_ratio, tbox_style_writing_mode_frame(style->root_writing_mode) };
     tbox_style_units track_units[4];
     for (int i = 0; i < 4; i++)
         track_units[i] = tbox_grid_units(style, i, units);

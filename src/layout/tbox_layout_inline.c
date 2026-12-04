@@ -31,50 +31,44 @@ static double tbox_layout_word_ascent(const tbox_layout_word *word) {
     return tbox_font_face_ascent(word->face) + leading;
 }
 
-/* A line's height and dominant ascent over words [start, end): the max
- * line-height and the max ascent among them. with an inline-block
- * on the line, whose content can hang below the baseline, the height also
- * covers the max ascent plus the max descent (line-height minus ascent).
- * an inline-block or image aligned `middle` contributes its
- * extent around the baseline raised by half an x-height (the same 55%-of-
- * ascent approximation tbox_layout_atomic_top uses), and one aligned `top`
- * or `bottom` makes the line at least as tall as itself. */
-static void tbox_layout_line_metrics(const tbox_layout_word *words, size_t start, size_t end, const tbox_font_face *block_face, double *out_height, double *out_ascent) {
-    double height = 0.0, ascent = 0.0, descent = 0.0, edge_aligned = 0.0;
-    bool compose = false;
+static double tbox_layout_vertical_align_offset(const tbox_style *style, const tbox_font_face *run_face, double run_ascent, double run_height, const tbox_font_face *block_face);
+
+/* The block's strut and inline contributions share one baseline. Empty
+ * lines containing only floats/positioned anchors have no strut. */
+static void tbox_layout_line_metrics(const tbox_layout_word *words, size_t start, size_t end, const tbox_style *block_style,
+    const tbox_font_face *block_face, bool include_strut, double *out_height, double *out_ascent) {
+    bool content = false;
+    for (size_t j = start; j < end; j++)
+        if (words[j].floating == NULL && !words[j].positioned) content = true;
+    if (!content) { *out_height = *out_ascent = 0; return; }
+    double height = include_strut && block_face != NULL ? tbox_layout_style_line_height(block_style, block_face) : 0;
+    double ascent = include_strut && block_face != NULL ? tbox_font_face_ascent(block_face) + (height - tbox_font_face_line_height(block_face)) / 2 : 0;
+    double descent = height - ascent, edge_aligned = 0;
     for (size_t j = start; j < end; j++) {
-        const tbox_layout_word *word    = &words[j];
-        if (word->floating != NULL)
-            continue; /* takes no room on the line */
-        double word_height              = tbox_layout_word_line_height(word);
-        bool atomic_like                = word->atomic != NULL || word->image != NULL;
+        const tbox_layout_word *word = &words[j];
+        if (word->floating != NULL || word->positioned) continue;
+        if (word->empty_inline_zero_height) continue;
+        double word_height = tbox_layout_word_line_height(word);
+        bool atomic_like = word->atomic != NULL || word->image != NULL;
         tbox_style_vertical_align align = word->style->vertical_align;
         if (atomic_like && (align == TBOX_STYLE_VERTICAL_ALIGN_TOP || align == TBOX_STYLE_VERTICAL_ALIGN_BOTTOM)) {
-            if (word_height > edge_aligned)
-                edge_aligned = word_height;
+            if (word_height > edge_aligned) edge_aligned = word_height;
             continue;
         }
         double word_ascent;
         if (atomic_like && align == TBOX_STYLE_VERTICAL_ALIGN_MIDDLE) {
-            double x_height = block_face != NULL ? tbox_font_face_ascent(block_face) * 0.55 : 0.0;
-            word_ascent     = word_height / 2.0 + x_height / 2.0;
-            compose         = true;
+            double x_height = block_face != NULL ? tbox_font_face_ascent(block_face) * 0.55 : 0;
+            word_ascent = word_height / 2 + x_height / 2;
         } else {
             word_ascent = tbox_layout_word_ascent(word);
-            if (word_height > height)
-                height = word_height;
+            word_ascent -= tbox_layout_vertical_align_offset(word->style, word->face, word_ascent,
+                atomic_like ? word_height : tbox_font_face_line_height(word->face), block_face);
         }
-        if (word_ascent > ascent)
-            ascent = word_ascent;
-        if (word_height - word_ascent > descent)
-            descent = word_height - word_ascent;
-        if (word->atomic != NULL)
-            compose = true;
+        if (word_ascent > ascent) ascent = word_ascent;
+        if (word_height - word_ascent > descent) descent = word_height - word_ascent;
     }
-    if (compose && ascent + descent > height)
-        height = ascent + descent;
-    if (edge_aligned > height)
-        height = edge_aligned;
+    height = ascent + descent;
+    if (edge_aligned > height) height = edge_aligned;
     *out_height = height;
     *out_ascent = ascent;
 }
@@ -95,24 +89,20 @@ static void tbox_layout_line_room(const tbox_layout_line_space *space, double y,
 /* Closes the line [start, end) and returns its height. `break_word` is
  * the hard break ending it, if any: a line with no words takes its
  * height from that break's face. */
-static double tbox_layout_close_line(const tbox_layout_word *words, size_t start, size_t end, bool has_word, const tbox_layout_word *break_word, const tbox_font_face *block_face, double left, double width, double y_offset, double used, bool paragraph_end, tbox_vector *lines) {
+static double tbox_layout_close_line(const tbox_layout_word *words, size_t start, size_t end, bool has_word, const tbox_layout_word *break_word, const tbox_style *block_style, const tbox_font_face *block_face, bool include_strut, double left, double width, double y_offset, double used, bool paragraph_end, tbox_vector *lines) {
     double height, ascent;
-    tbox_layout_line_metrics(words, start, end, block_face, &height, &ascent);
+    tbox_layout_line_metrics(words, start, end, block_style, block_face, include_strut, &height, &ascent);
     if (!has_word && break_word != NULL) {
-        height = tbox_layout_word_line_height(break_word);
-        ascent = tbox_layout_word_ascent(break_word);
+        tbox_layout_line_metrics(break_word, 0, 1, block_style, block_face, include_strut, &height, &ascent);
     }
     double hang_left = 0.0, hang_right = 0.0;
     size_t first = start, last = end;
-    while (first < end && words[first].floating != NULL) first++;
-    while (last > first && words[last - 1].floating != NULL) last--;
+    while (first < end && (words[first].floating != NULL || words[first].positioned)) first++;
+    while (last > first && (words[last - 1].floating != NULL || words[last - 1].positioned)) last--;
     if (first < last) {
         if (lines->length == 0)
             hang_left = tbox_layout_hang_first(&words[first]);
         hang_right = tbox_layout_hang_end(&words[last - 1], paragraph_end, used - hang_left > width);
-    } else if (block_face != NULL && start < end) {
-        height = tbox_layout_style_line_height(words[start].style, block_face);
-        ascent = tbox_font_face_ascent(block_face);
     }
     tbox_layout_line *line = (tbox_layout_line *)tbox_vector_push(lines);
     line->start            = start;
@@ -128,7 +118,7 @@ static double tbox_layout_close_line(const tbox_layout_word *words, size_t start
 }
 
 /* Greedy, per-word line breaking. Optional break-word preprocessing splits
- * only words wider than an empty line into codepoint-aligned pieces before
+ * only words wider than an empty line into grapheme-aligned pieces before
  * this pass. This loop accumulates words onto the current
  * line (measuring each one's own advance + a preceding space, both already
  * cached on the word) until the next word wouldn't fit within
@@ -175,19 +165,20 @@ double tbox_layout_inline_edge(const tbox_layout_word *word, bool left, bool ele
     const tbox_style *style = word->style;
     if (word->floating != NULL || word->image != NULL || word->atomic != NULL || style->display != TBOX_STYLE_DISPLAY_INLINE || (!style->box_decoration_clone && !element_end)) return 0.0;
     size_t side = left ? 3 : 1;
-    return tbox_style_border_side_width(style, side) + tbox_style_length_resolve(style->padding[side], width);
+    return tbox_style_border_side_width(style, side) + tbox_style_length_resolve(style->padding[side], width) +
+        (element_end ? tbox_layout_resolve_edge(style->margin[side], width) : 0.0);
 }
 
 static size_t tbox_layout_inline_previous(const tbox_layout_word *words, size_t index) {
     while (index > 0) {
         index--;
-        if (words[index].floating == NULL) return index;
+        if (words[index].floating == NULL && !words[index].positioned) return index;
     }
     return SIZE_MAX;
 }
 
 static size_t tbox_layout_inline_next(const tbox_layout_word *words, size_t count, size_t index) {
-    do { index++; } while (index < count && words[index].floating != NULL);
+    do { index++; } while (index < count && (words[index].floating != NULL || words[index].positioned));
     return index;
 }
 
@@ -225,7 +216,22 @@ static double tbox_layout_inline_prospective(const tbox_layout_word *words, size
     return result;
 }
 
-void tbox_layout_break_lines(const tbox_layout_word *words, size_t word_count, double available_width, double first_line_indent, bool no_wrap, bool indent_each_line, const tbox_font_face *block_face, const tbox_layout_line_space *space, tbox_vector *lines) {
+/* Width through the next indivisible piece. This is evaluated only at a
+ * break opportunity (or line start), so pieces are scanned once per line. */
+static double tbox_layout_inline_piece(const tbox_layout_word *words, size_t count, size_t index,
+    size_t line_start, double available_width, double prospective, const tbox_layout_word **last) {
+    *last = &words[index];
+    for (size_t next = index + 1; next < count; next++) {
+        const tbox_layout_word *word = &words[next];
+        if (word->positioned || word->floating != NULL) continue;
+        if (word->hard_break || !word->no_space_before || word->break_before) break;
+        prospective = tbox_layout_inline_prospective(words, count, next, line_start, available_width, prospective, true);
+        *last = word;
+    }
+    return prospective;
+}
+
+void tbox_layout_break_lines(const tbox_layout_word *words, size_t word_count, double available_width, double first_line_indent, bool no_wrap, bool indent_each_line, const tbox_style *block_style, const tbox_font_face *block_face, bool include_strut, const tbox_layout_line_space *space, tbox_vector *lines) {
     if (word_count == 0) {
         return;
     }
@@ -247,6 +253,7 @@ void tbox_layout_break_lines(const tbox_layout_word *words, size_t word_count, d
 
     for (size_t i = 0; i < word_count; i++) {
         const tbox_layout_word *word = &words[i];
+        if (word->positioned) continue;
         if (word->floating != NULL) {
             if (space != NULL) {
                 if (!has_word || word->floating->margin_box.width <= width - line_width) {
@@ -261,18 +268,22 @@ void tbox_layout_break_lines(const tbox_layout_word *words, size_t word_count, d
 
         bool new_line = false;
         if (word->hard_break) {
-            y += tbox_layout_close_line(words, line_start, i, has_word, word, block_face, left, width, y_offset, line_width, false, lines);
+            y += tbox_layout_close_line(words, line_start, i, has_word, word, block_style, block_face, include_strut, left, width, y_offset, line_width, false, lines);
             line_start = i + 1;
             line_width = indent_each_line ? first_line_indent : 0.0; /* text-indent: each-line */
             has_word   = false;
             new_line   = true;
         } else {
             double prospective = tbox_layout_inline_prospective(words, word_count, i, line_start, available_width, line_width, has_word);
+            const tbox_layout_word *piece_last = word;
+            bool break_before = !word->no_space_before || word->break_before;
+            if (!has_word || break_before)
+                prospective = tbox_layout_inline_piece(words, word_count, i, line_start, available_width, prospective, &piece_last);
             if (!has_word)
                 hang_left = lines->length == 0 ? tbox_layout_hang_first(word) : 0.0;
-            double hang_end = tbox_layout_hang_end(word, i + 1 == word_count, prospective - hang_left > width);
-            if (!no_wrap && has_word && prospective - hang_left - hang_end > width) {
-                y += tbox_layout_close_line(words, line_start, i, true, NULL, block_face, left, width, y_offset, line_width, false, lines);
+            double hang_end = tbox_layout_hang_end(piece_last, piece_last == &words[word_count-1], prospective - hang_left > width);
+            if (!no_wrap && has_word && break_before && prospective - hang_left - hang_end > width) {
+                y += tbox_layout_close_line(words, line_start, i, true, NULL, block_style, block_face, include_strut, left, width, y_offset, line_width, false, lines);
                 line_start = i;
                 line_width = 0.0;
                 has_word   = false;
@@ -295,7 +306,9 @@ void tbox_layout_break_lines(const tbox_layout_word *words, size_t word_count, d
          * line down until it fits or the floats end (rule 9.5's "shift
          * downward"). */
         if (!has_word && space != NULL && !no_wrap) {
-            for (int guard = 0; guard < 10000 && prospective - hang_left - tbox_layout_hang_end(word, i + 1 == word_count, prospective - hang_left > width) > width && (left > 0.0 || width < available_width); guard++) {
+            const tbox_layout_word *piece_last;
+            double piece = tbox_layout_inline_piece(words, word_count, i, line_start, available_width, prospective, &piece_last);
+            for (int guard = 0; guard < 10000 && piece - hang_left - tbox_layout_hang_end(piece_last, piece_last == &words[word_count-1], piece - hang_left > width) > width && (left > 0.0 || width < available_width); guard++) {
                 double next = tbox_layout_floats_next_y(space->floats, y, y + space->line_height, space->x, space->x + space->width, true);
                 if (next <= y)
                     break;
@@ -309,7 +322,7 @@ void tbox_layout_break_lines(const tbox_layout_word *words, size_t word_count, d
     }
 
     if (line_start < word_count) {
-        y += tbox_layout_close_line(words, line_start, word_count, has_word, NULL, block_face, left, width, y_offset, line_width, true, lines);
+        y += tbox_layout_close_line(words, line_start, word_count, has_word, NULL, block_style, block_face, include_strut, left, width, y_offset, line_width, true, lines);
         for (size_t f = 0; space != NULL && f < deferred.length; f++)
             tbox_layout_floats_place(space->floats, *(tbox_layout_box **)tbox_vector_at(&deferred, f), space->float_x, space->float_width, y, space->images, space->arena);
     }
@@ -331,8 +344,7 @@ void tbox_layout_break_lines(const tbox_layout_word *words, size_t word_count, d
  * `run_ascent`/`run_height` are the run's own extent, the same values
  * tbox_layout_build_line_runs already uses for baseline alignment. A length
  * raises the run by that many px; a percentage is of the run's own used
- * line-height. The line box's height is not grown for any of these, same
- * simplification as `sub`/`super`. */
+ * line-height. The same offset contributes to the line's ascent/descent. */
 static double tbox_layout_vertical_align_offset(const tbox_style *style, const tbox_font_face *run_face, double run_ascent, double run_height, const tbox_font_face *block_face) {
     switch (style->vertical_align) {
     case TBOX_STYLE_VERTICAL_ALIGN_SUB:
@@ -448,7 +460,31 @@ double tbox_layout_append_glyphs(tbox_arena *arena, tbox_vector *glyphs, const t
     return width;
 }
 
-double tbox_layout_build_line_runs(tbox_arena *arena, tbox_arena *scratch, const tbox_layout_word *words, const tbox_layout_word_bidi *bidi, const tbox_layout_line *line, double line_y, double content_x, double available_width, size_t word_count, const tbox_font_face *block_face, double justify_gap, tbox_vector *runs) {
+/* The binary map has one byte per text byte, plus the final boundary.
+ * It stays private and temporary; the public runs keep no scratch pointer. */
+static void tbox_layout_append_boundaries(tbox_string_builder *builder, tbox_string_view text, const unsigned char *boundaries) {
+    size_t base = builder->length > 0 ? builder->length - 1 : 0;
+    if (builder->length == 0) tbox_string_builder_append_byte(builder, 1);
+    for (size_t i = 0; i < text.size; i++) tbox_string_builder_append_byte(builder, 0);
+    if (builder->data == NULL) return;
+    if (boundaries != NULL) {
+        memcpy(builder->data + base, boundaries, text.size + 1);
+    } else {
+        builder->data[base] = 1;
+        for (size_t at = 0; at < text.size;) {
+            at = tbox_grapheme_next(text.data, text.size, at);
+            builder->data[base + at] = 1;
+        }
+    }
+}
+
+static void tbox_layout_keep_boundaries(tbox_vector *maps, const tbox_string_builder *builder) {
+    if (maps == NULL) return;
+    tbox_string_view *map = tbox_vector_push(maps);
+    if (map != NULL) *map = tbox_string_view_make(builder->data, builder->length);
+}
+
+double tbox_layout_build_line_runs(tbox_arena *arena, tbox_arena *scratch, const tbox_layout_word *words, const tbox_layout_word_bidi *bidi, const tbox_layout_line *line, double line_y, double content_x, double available_width, size_t word_count, const tbox_font_face *block_face, double justify_gap, tbox_vector *runs, tbox_vector *maps) {
     /* A line with any level above 0 is reordered (tbox_layout_bidi.c);
      * the plain left-to-right path below is unchanged. */
     if (bidi != NULL && tbox_layout_line_is_bidi(words, bidi, line))
@@ -466,6 +502,7 @@ double tbox_layout_build_line_runs(tbox_arena *arena, tbox_arena *scratch, const
     const tbox_image *run_image = NULL;
     double run_image_height     = 0.0;
     tbox_string_builder run_builder;
+    tbox_string_builder boundary_builder = {0};
     /* The run's glyphs, each word shaped where this line places it, so the
      * drawing follows the layout exactly (spaces, word-spacing, justify). */
     tbox_vector run_glyphs;
@@ -474,6 +511,12 @@ double tbox_layout_build_line_runs(tbox_arena *arena, tbox_arena *scratch, const
     bool started = false; /* a word (not a float) was placed */
     for (size_t i = line->start; i < line->end; i++) {
         const tbox_layout_word *word = &words[i];
+        if (word->positioned) {
+            bool block = tbox_layout_static_block(word->atomic->style);
+            double y = line_y + (block && started ? line->height : 0);
+            tbox_layout_translate(word->atomic, content_x + cursor_x + word->space_width - word->atomic->margin_box.x, y - word->atomic->margin_box.y);
+            continue;
+        }
         if (word->floating != NULL)
             continue; /* placed by tbox_layout_break_lines, off the line */
 
@@ -497,6 +540,7 @@ double tbox_layout_build_line_runs(tbox_arena *arena, tbox_arena *scratch, const
         if (word->atomic != NULL) {
             if (have_run) {
                 tbox_layout_push_run(arena, runs, line, line_y, content_x, block_face, run_start_x, run_end_x, run_face, run_style, run_is_image ? run_image : NULL, run_image_height, tbox_string_builder_finish(&run_builder), &run_glyphs);
+                tbox_layout_keep_boundaries(maps, &boundary_builder);
                 have_run = false;
             }
             double x = content_x + cursor_x;
@@ -516,8 +560,10 @@ double tbox_layout_build_line_runs(tbox_arena *arena, tbox_arena *scratch, const
          * ordinary values that could otherwise coincidentally match. */
         bool new_run = !have_run || word->face != run_face || word->style != run_style || word->image != NULL || run_is_image;
         if (new_run) {
-            if (have_run)
+            if (have_run) {
                 tbox_layout_push_run(arena, runs, line, line_y, content_x, block_face, run_start_x, run_end_x, run_face, run_style, run_is_image ? run_image : NULL, run_image_height, tbox_string_builder_finish(&run_builder), &run_glyphs);
+                tbox_layout_keep_boundaries(maps, &boundary_builder);
+            }
 
             run_start_x      = cursor_x;
             run_face         = word->face;
@@ -526,16 +572,19 @@ double tbox_layout_build_line_runs(tbox_arena *arena, tbox_arena *scratch, const
             run_image        = word->image;
             run_image_height = word->image_height;
             tbox_string_builder_init(&run_builder, arena, word->text.size + 8);
+            if (maps != NULL) tbox_string_builder_init(&boundary_builder, scratch, word->text.size + 8);
             tbox_vector_init(&run_glyphs, scratch, sizeof(tbox_glyph), word->text.size + 1);
             have_run = true;
         } else if (!word->no_space_before) {
             tbox_layout_append_glyphs(scratch, &run_glyphs, word->face, tbox_string_view_make(" ", 1), word->style->letter_spacing, TBOX_FONT_DIRECTION_AUTO, gap_x - run_start_x, run_builder.length);
             tbox_string_builder_append_byte(&run_builder, ' ');
+            if (maps != NULL) tbox_layout_append_boundaries(&boundary_builder, tbox_string_view_make(" ", 1), NULL);
         }
 
         if (!run_is_image)
             tbox_layout_append_glyphs(scratch, &run_glyphs, word->face, word->text, word->style->letter_spacing, TBOX_FONT_DIRECTION_AUTO, cursor_x - run_start_x, run_builder.length);
         tbox_string_builder_append_view(&run_builder, word->text);
+        if (maps != NULL) tbox_layout_append_boundaries(&boundary_builder, word->text, word->grapheme_boundaries);
         cursor_x += word->width;
         /* A line broken at a soft hyphen shows the hyphen
          * (hyphenate-character, "-" when auto). */
@@ -543,14 +592,17 @@ double tbox_layout_build_line_runs(tbox_arena *arena, tbox_arena *scratch, const
             tbox_string_view hyphen = word->style->hyphenate_character[0] != '\0' ? tbox_string_view_from_cstr(word->style->hyphenate_character) : tbox_string_view_make("-", 1);
             tbox_layout_append_glyphs(scratch, &run_glyphs, word->face, hyphen, word->style->letter_spacing, TBOX_FONT_DIRECTION_AUTO, cursor_x - run_start_x, run_builder.length);
             tbox_string_builder_append_view(&run_builder, hyphen);
+            if (maps != NULL) tbox_layout_append_boundaries(&boundary_builder, hyphen, NULL);
             cursor_x += tbox_font_measure_text_spaced(word->face, hyphen, word->style->letter_spacing);
         }
         run_end_x = cursor_x;
         cursor_x += edges[1];
     }
 
-    if (have_run)
+    if (have_run) {
         tbox_layout_push_run(arena, runs, line, line_y, content_x, block_face, run_start_x, run_end_x, run_face, run_style, run_is_image ? run_image : NULL, run_image_height, tbox_string_builder_finish(&run_builder), &run_glyphs);
+        tbox_layout_keep_boundaries(maps, &boundary_builder);
+    }
     return cursor_x - line->hang_right;
 }
 
@@ -567,7 +619,7 @@ static void tbox_layout_split_bidi_marks(tbox_vector *pieces, size_t from) {
 }
 
 /* Split only text words too wide for an empty line. Each piece is a UTF-8
- * codepoint-aligned view into the original word; continuation pieces carry
+ * grapheme-aligned view into the original word; continuation pieces carry
  * no preceding space, so both measurement and painted text stay intact. */
 /* Whether tbox_layout_split_overlong_words splits `word` (either way it
  * can), `limit` being the room of its line. */
@@ -594,7 +646,7 @@ void tbox_layout_split_overlong_words(tbox_vector *words, double available_width
     for (size_t i = 0; i < words->length; i++) {
         const tbox_layout_word *word = &source[i];
         double first_limit           = i == 0 ? available_width - first_indent : available_width;
-        /* word-break: break-all and line-break: anywhere -- every codepoint
+        /* word-break: break-all and line-break: anywhere -- every grapheme
          * becomes its own word glued to the previous one (no space), so the
          * greedy line breaker can break between any two characters and
          * fill each line. Run
@@ -603,13 +655,16 @@ void tbox_layout_split_overlong_words(tbox_vector *words, double available_width
         if ((word->style->word_break_all || word->style->line_break_anywhere) && !word->hard_break && word->image == NULL && word->atomic == NULL && word->text.size > 0) {
             size_t start = 0;
             while (start < word->text.size) {
-                size_t next = tbox_utf8_next(word->text.data, word->text.size, start);
+                size_t next = tbox_layout_word_next_grapheme(word, start);
                 tbox_layout_word *part = (tbox_layout_word *)tbox_vector_push(&expanded);
                 *part                  = *word;
                 part->text             = tbox_string_view_make(word->text.data + start, next - start);
+                part->grapheme_boundaries = word->grapheme_boundaries != NULL ? word->grapheme_boundaries + start : NULL;
                 part->width            = tbox_font_measure_text_spaced(word->face, part->text, word->style->letter_spacing);
                 part->space_width      = start == 0 ? word->space_width : 0.0;
                 part->no_space_before  = start == 0 ? word->no_space_before : true;
+                part->break_before     = start != 0 || word->break_before;
+                part->explicit_break_before = start == 0 && word->explicit_break_before;
                 start                  = next;
             }
             tbox_layout_split_bidi_marks(&expanded, pieces_from);
@@ -626,7 +681,8 @@ void tbox_layout_split_overlong_words(tbox_vector *words, double available_width
             tbox_text_measurer piece;
             tbox_text_measurer_init(&piece, word->face, word->style->letter_spacing, word->text.data + start, word->text.size - start);
             while (end < word->text.size) {
-                size_t next     = start + tbox_text_measurer_step(&piece);
+                size_t next = tbox_layout_word_next_grapheme(word, end);
+                while (piece.at < next - start) tbox_text_measurer_step(&piece);
                 double measured = piece.width;
                 if (measured > limit && best > start)
                     break;
@@ -641,9 +697,12 @@ void tbox_layout_split_overlong_words(tbox_vector *words, double available_width
             tbox_layout_word *part = (tbox_layout_word *)tbox_vector_push(&expanded);
             *part                  = *word;
             part->text             = tbox_string_view_make(word->text.data + start, best - start);
+            part->grapheme_boundaries = word->grapheme_boundaries != NULL ? word->grapheme_boundaries + start : NULL;
             part->width            = tbox_font_measure_text_spaced(word->face, part->text, word->style->letter_spacing);
             part->space_width      = start == 0 ? word->space_width : 0.0;
-            part->no_space_before  = start != 0;
+            part->no_space_before  = start != 0 || word->no_space_before;
+            part->break_before     = start != 0 || word->break_before;
+            part->explicit_break_before = start == 0 && word->explicit_break_before;
             start                  = best;
         }
         tbox_layout_split_bidi_marks(&expanded, pieces_from);
@@ -658,7 +717,7 @@ static void tbox_layout_push_ellipsis_mark(tbox_arena *arena, tbox_vector *runs,
     tbox_font_shape_into(arena, face, text, style->letter_spacing, &mark->glyphs, &mark->glyph_count);
 }
 
-void tbox_layout_ellipsize_line(tbox_arena *arena, tbox_vector *runs, size_t first, double content_x, double available_width, const tbox_style *style, const tbox_font_face *face, const tbox_layout_line *line, double line_y, bool force) {
+void tbox_layout_ellipsize_line(tbox_arena *arena, tbox_vector *runs, const tbox_vector *maps, size_t first, double content_x, double available_width, const tbox_style *style, const tbox_font_face *face, const tbox_layout_line *line, double line_y, bool force) {
     if (runs->length == first || face == NULL)
         return;
     tbox_layout_text_run *items = (tbox_layout_text_run *)runs->data;
@@ -694,7 +753,12 @@ void tbox_layout_ellipsize_line(tbox_arena *arena, tbox_vector *runs, size_t fir
         double fit_width = 0.0;
         for (size_t g = 0; g < last->glyph_count; g++) {
             double end = last->glyphs[g].x + last->glyphs[g].advance;
-            if (last->rect.x + end <= limit) {
+            size_t cut = g + 1 < last->glyph_count ? last->glyphs[g + 1].cluster : last->text.size;
+            bool cluster_end = g + 1 == last->glyph_count || cut > last->glyphs[g].cluster;
+            size_t map_index = runs->length - first - 1;
+            const tbox_string_view *map = map_index < maps->length ? tbox_vector_at_const(maps, map_index) : NULL;
+            bool boundary = map != NULL && cut < map->size ? map->data[cut] != 0 : tbox_grapheme_is_boundary(last->text.data, last->text.size, cut);
+            if (last->rect.x + end <= limit && cluster_end && boundary) {
                 fit       = g + 1;
                 fit_width = end;
             }

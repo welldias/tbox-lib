@@ -64,6 +64,8 @@ typedef enum tbox_css_combinator {
  * arena; none of them point into the caller's original `input` buffer passed
  * to tbox_css_parse, so `input` may be freed immediately after that call
  * returns (same contract as tbox_html_parse). */
+typedef struct tbox_css_nesting tbox_css_nesting;
+
 typedef struct tbox_css_simple_selector {
     tbox_css_simple_selector_kind kind;
     tbox_css_combinator combinator_before;
@@ -78,7 +80,13 @@ typedef struct tbox_css_simple_selector {
     bool attribute_case_insensitive;                  /* ATTRIBUTE value modifier `i` (ASCII only) */
     bool attribute_case_sensitive;                    /* ATTRIBUTE explicit `s`, including HTML enumerated values */
     tbox_string_view pseudo_argument;                /* PSEUDO functional form only (":lang(en)" -> "en"); empty otherwise */
-    struct tbox_css_simple_selector *negated_selector; /* :not() argument: one type, universal, ID, class, or attribute selector */
+    struct tbox_css_simple_selector *negated_selector; /* legacy single-simple-selector :not() argument */
+    /* Functional selector lists, owned by the stylesheet/query arena.
+     * negated_selector remains available for legacy single-item :not ASTs. */
+    struct tbox_css_selector *argument_selectors;
+    size_t argument_selector_count;
+    bool functional;
+    const tbox_css_nesting *nesting; /* '&': immutable parent list; NULL means :scope */
 } tbox_css_simple_selector;
 
 /* One selector: a left-to-right chain of simple selectors. Corresponds to one
@@ -86,7 +94,7 @@ typedef struct tbox_css_simple_selector {
  * "div.a" and "p > span" are each one tbox_css_selector. */
 typedef struct tbox_css_selector {
     tbox_css_simple_selector *simple_selectors;
-    size_t simple_selector_count; /* always >= 1 */
+    size_t simple_selector_count; /* always >= 1; first combinator is non-NONE only in :has arguments */
 } tbox_css_selector;
 
 typedef struct tbox_css_declaration {
@@ -130,10 +138,11 @@ typedef struct tbox_css_ruleset {
     tbox_css_declaration *declarations;
     size_t declaration_count; /* may be 0, e.g. "p { }" */
     const tbox_css_media_condition *media; /* NULL for an unconditional rule */
-    /* Cascade layer (`@layer`) order within its stylesheet: 0 for a rule
+    /* Structural cascade layer (`@layer`) rank within its stylesheet: 0 for a rule
      * outside every layer, else 1..n in layer order (a later layer, and a
      * layer after its own sublayers, comes later). See
-     * tbox_css_cascade_priority_compare for how it weighs. */
+     * Resolved layer_order accounts for global conditions and other sources;
+     * see tbox_css_cascade_priority_compare for how it weighs. */
     unsigned layer;
     /* Inside `@starting-style`: ignored by the normal cascade, used only
      * for the starting style a transition begins from when the element

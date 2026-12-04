@@ -34,6 +34,8 @@ typedef struct tbox_font_query {
     bool italic;
     int weight;     /* 1..1000 (CSS/OpenType scale); 0 means 700 when `bold`, else 400 */
     double stretch; /* width as a percentage, 100 normal, 75 condensed...; 0 means 100 */
+    tbox_string_view characters; /* required fallback cluster; borrowed only during resolve */
+    bool fallback; /* permit an installed substitute instead of requiring this family */
 } tbox_font_query;
 
 /* Opaque: font discovery. Where the bytes of a usable font file come from,
@@ -218,6 +220,7 @@ typedef struct tbox_glyph {
     double advance;   /* advance including letter-spacing */
     unsigned char orient; /* tbox_glyph_orient; NONE for horizontal text */
     float scale;          /* horizontal squeeze before orienting (text-combine-upright); 0 is 1 */
+    const tbox_font_face *font; /* NULL uses the run's face; otherwise this glyph's fallback face */
 } tbox_glyph;
 
 /* Backend-independent OpenType tags (four ASCII bytes, big endian). */

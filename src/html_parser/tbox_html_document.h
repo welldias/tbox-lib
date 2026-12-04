@@ -11,6 +11,7 @@ struct tbox_html_document {
     tbox_arena arena;
     tbox_html_node *root;
     uint64_t revision; /* see tbox_html_document_revision */
+    tbox_html_compat_mode compat_mode;
 };
 
 /* Counts a change that affects rendering but goes around the DOM mutation

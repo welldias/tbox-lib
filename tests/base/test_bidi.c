@@ -20,6 +20,15 @@ static bool levels_equal(const uint32_t *text, size_t count, uint8_t paragraph, 
 
 int tbox_test_bidi_run(void) {
     int failures = 0;
+    /* Unicode 18 additions no longer inherit the surrounding block's
+     * unassigned defaults (Hebrew R, Indic/combining block L). */
+    TBOX_TEST_ASSERT(tbox_bidi_class_of(0x5C8) == TBOX_BIDI_NSM);
+    TBOX_TEST_ASSERT(tbox_bidi_class_of(0x5C9) == TBOX_BIDI_NSM);
+    TBOX_TEST_ASSERT(tbox_bidi_class_of(0xB53) == TBOX_BIDI_NSM);
+    TBOX_TEST_ASSERT(tbox_bidi_class_of(0x1ACF) == TBOX_BIDI_NSM);
+    TBOX_TEST_ASSERT(tbox_bidi_class_of(0x5CA) == TBOX_BIDI_R);
+    const uint32_t new_marks[] = { 'a', 0x5C8, 'b' };
+    TBOX_TEST_ASSERT(levels_equal(new_marks, 3, 0, "000", 0));
 
     /* 1: classes and mirrors from the generated tables. */
     {

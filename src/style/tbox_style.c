@@ -13,13 +13,12 @@
 #include "style/tbox_style_internal.h"
 #include "style/tbox_style_grid.h"
 
-static bool tbox_style_parse_font_size(tbox_string_view raw, double parent_font_size, const tbox_style_units *units, double *out);
-static void tbox_style_resolve_keywords(tbox_style *style, tbox_arena *arena, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height, const tbox_style_font_metrics *metrics, const tbox_style *declared_initial);
-static void tbox_style_resolve_declared(tbox_style *style, tbox_arena *arena, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height, const tbox_style_font_metrics *metrics);
+static void tbox_style_resolve_keywords(tbox_style *style, tbox_arena *arena, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height, const tbox_style_font_metrics *metrics, const tbox_style *declared_initial, const tbox_css_rgba *quirks_color);
+static void tbox_style_resolve_declared(tbox_style *style, tbox_arena *arena, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height, const tbox_style_font_metrics *metrics, const tbox_css_rgba *quirks_color);
 
 /* Used when a caller has no node context (the `font` shorthand's size
  * detection): 16px em/rem, no viewport, so vw/vh/vmin/vmax fail. */
-static const tbox_style_units tbox_style_default_units = { 16.0, 16.0, 0.0, 0.0, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0 };
+static const tbox_style_units tbox_style_syntax_units = { 16.0, 16.0, 800.0, 600.0, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0, TBOX_STYLE_FRAME_NONE };
 
 static bool tbox_style_parse_border_width(tbox_string_view raw, const tbox_style_units *units, double *out) {
     tbox_string_view value = tbox_string_view_trim_ascii_space(raw);
@@ -81,7 +80,7 @@ static tbox_style_font_shorthand tbox_style_parse_font_shorthand(const tbox_css_
             return font; /* a stray '/' before the size */
 
         double size;
-        if (tbox_style_parse_font_size(token, 16.0, &tbox_style_default_units, &size)) {
+        if (tbox_style_parse_font_size(token, 16.0, &tbox_style_syntax_units, &size)) {
             font.size = token;
             while (i < text.size && tbox_ascii_is_space(text.data[i]))
                 i++;
@@ -168,11 +167,13 @@ static double tbox_style_resolve_font_size(const tbox_string_view *value, double
 
 /* Resolves lengths against the parent's font size and named absolute sizes
  * against the fixed 16px medium scale. Relative keywords use a 1.2 ratio. */
-static bool tbox_style_parse_font_size(tbox_string_view raw, double parent_font_size, const tbox_style_units *units, double *out) {
+bool tbox_style_parse_font_size(tbox_string_view raw, double parent_font_size, const tbox_style_units *units, double *out) {
     tbox_string_view text = tbox_string_view_trim_ascii_space(raw);
     if (text.size == 0) {
         return false;
     }
+    double zero;
+    if (tbox_style_parse_number(text, &zero) && zero == 0.0) { *out = zero; return true; }
 
     static const struct {
         const char *name;
@@ -206,19 +207,23 @@ static bool tbox_style_parse_font_size(tbox_string_view raw, double parent_font_
         if (!tbox_style_parse_number(tbox_string_view_make(text.data, text.size - 1), &value)) {
             return false;
         }
-        *out = parent_font_size * value / 100.0;
+        double pixels = parent_font_size * value / 100.0;
+        if (value < 0.0 || !isfinite(pixels)) return false;
+        *out = pixels;
         return true;
     }
 
     /* em and percentages (also inside calc()) are relative to the parent's
      * size; rem to the root's; other units are absolute or viewport-based. */
     double percent;
-    if (tbox_style_parse_calc(text, units, parent_font_size, parent_font_size, out, &percent))
-        return *out >= 0.0;
+    if (tbox_style_parse_calc(text, units, parent_font_size, parent_font_size, out, &percent)) {
+        if (*out < 0.0) *out = 0.0;
+        return true;
+    }
     return tbox_style_parse_dimension(text, units, parent_font_size, out) && *out >= 0.0;
 }
 
-static bool tbox_style_parse_display(tbox_string_view raw, tbox_style_display *out) {
+bool tbox_style_parse_display(tbox_string_view raw, tbox_style_display *out) {
     /* `-webkit-box` only appears with -webkit-line-clamp in practice; it
      * lays out as a block here. */
     if (tbox_string_view_equal_ascii_ci(raw, tbox_string_view_from_cstr("block")) || tbox_string_view_equal_ascii_ci(raw, tbox_string_view_from_cstr("-webkit-box")) || tbox_string_view_equal_ascii_ci(raw, tbox_string_view_from_cstr("flow-root")) || tbox_string_view_equal_ascii_ci(raw, tbox_string_view_from_cstr("list-item")) || tbox_string_view_equal_ascii_ci(raw, tbox_string_view_from_cstr("block flow-root"))) {
@@ -253,6 +258,23 @@ static bool tbox_style_parse_display(tbox_string_view raw, tbox_style_display *o
         *out = TBOX_STYLE_DISPLAY_INLINE_GRID;
         return true;
     }
+    static const struct { const char *name; tbox_style_display value; } table_roles[] = {
+        { "table", TBOX_STYLE_DISPLAY_TABLE },
+        { "inline-table", TBOX_STYLE_DISPLAY_INLINE_TABLE },
+        { "table-caption", TBOX_STYLE_DISPLAY_TABLE_CAPTION },
+        { "table-column-group", TBOX_STYLE_DISPLAY_TABLE_COLUMN_GROUP },
+        { "table-column", TBOX_STYLE_DISPLAY_TABLE_COLUMN },
+        { "table-row-group", TBOX_STYLE_DISPLAY_TABLE_ROW_GROUP },
+        { "table-header-group", TBOX_STYLE_DISPLAY_TABLE_HEADER_GROUP },
+        { "table-footer-group", TBOX_STYLE_DISPLAY_TABLE_FOOTER_GROUP },
+        { "table-row", TBOX_STYLE_DISPLAY_TABLE_ROW },
+        { "table-cell", TBOX_STYLE_DISPLAY_TABLE_CELL },
+    };
+    for (size_t i = 0; i < sizeof(table_roles) / sizeof(table_roles[0]); i++)
+        if (tbox_string_view_equal_ascii_ci(raw, tbox_string_view_from_cstr(table_roles[i].name))) {
+            *out = table_roles[i].value;
+            return true;
+        }
     return false;
 }
 
@@ -1583,16 +1605,17 @@ static tbox_style_length tbox_style_resolve_logical_size(const tbox_css_computed
  * `name`-named attribute (e.g. `name == "width"`) whose value parses as a
  * bare number via tbox_style_parse_number (e.g. "100" -- not "100px", real
  * HTML doesn't allow a unit here). */
-static tbox_style_length tbox_style_resolve_img_dimension_attribute(const tbox_html_node *node, const char *name) {
-    tbox_style_length result = { TBOX_STYLE_LENGTH_AUTO, 0.0, 0.0, 0, 0.0, 0.0 };
-    if (node == NULL || node->type != TBOX_HTML_NODE_ELEMENT) {
-        return result;
-    }
+static bool tbox_style_html_image_node(const tbox_html_node *node) {
+    if (node == NULL || node->type != TBOX_HTML_NODE_ELEMENT) return false;
     bool is_img                     = tbox_string_view_equal_ascii_ci(node->element.tag_name, tbox_string_view_from_cstr("img"));
     const tbox_html_attribute *type = tbox_html_node_get_attribute(node, tbox_string_view_from_cstr("type"));
     bool is_image_input             = tbox_string_view_equal_ascii_ci(node->element.tag_name, tbox_string_view_from_cstr("input")) && type != NULL && tbox_string_view_equal_ascii_ci(type->value, tbox_string_view_from_cstr("image"));
-    if (!is_img && !is_image_input)
-        return result;
+    return is_img || is_image_input;
+}
+
+static tbox_style_length tbox_style_resolve_img_dimension_attribute(const tbox_html_node *node, const char *name) {
+    tbox_style_length result = { TBOX_STYLE_LENGTH_AUTO, 0.0, 0.0, 0, 0.0, 0.0 };
+    if (!tbox_style_html_image_node(node)) return result;
 
     const tbox_html_attribute *attr = tbox_html_node_get_attribute(node, tbox_string_view_from_cstr(name));
     if (attr == NULL) {
@@ -1604,6 +1627,33 @@ static tbox_style_length tbox_style_resolve_img_dimension_attribute(const tbox_h
         result.kind  = TBOX_STYLE_LENGTH_PX;
         result.value = value;
     }
+    return result;
+}
+
+/* HTML nonzero dimensions on native cells. The numeric prefix is
+ * decimal, may have a fraction, and is a percentage only when followed
+ * immediately by '%'. Trailing legacy units/junk do not change its kind. */
+static tbox_style_length tbox_style_cell_dimension_attribute(const tbox_html_node *node, const char *name) {
+    tbox_style_length result = { .kind = TBOX_STYLE_LENGTH_AUTO };
+    if (node == NULL || node->type != TBOX_HTML_NODE_ELEMENT ||
+        (!tbox_style_is(node->element.tag_name, "td") && !tbox_style_is(node->element.tag_name, "th"))) return result;
+    const tbox_html_attribute *attr = tbox_html_node_get_attribute(node, tbox_string_view_from_cstr(name));
+    if (attr == NULL) return result;
+    tbox_string_view raw = tbox_string_view_trim_ascii_space(attr->value);
+    size_t end = 0;
+    while (end < raw.size && raw.data[end] >= '0' && raw.data[end] <= '9') end++;
+    if (end == 0) return result;
+    size_t number_end = end;
+    if (end < raw.size && raw.data[end] == '.') {
+        end++;
+        size_t fraction = end;
+        while (end < raw.size && raw.data[end] >= '0' && raw.data[end] <= '9') end++;
+        if (end > fraction) number_end = end;
+    }
+    double value;
+    if (!tbox_style_parse_number(tbox_string_view_make(raw.data, number_end), &value) || value <= 0.0) return result;
+    result.kind = end < raw.size && raw.data[end] == '%' ? TBOX_STYLE_LENGTH_PERCENT : TBOX_STYLE_LENGTH_PX;
+    result.value = value;
     return result;
 }
 
@@ -2499,16 +2549,38 @@ static bool tbox_style_parse_reflection(tbox_string_view value, const tbox_style
  * and inline (initial-letter, hanging-punctuation). -webkit- names are
  * matched by prefix. */
 static const char *const tbox_style_checked_properties[] = {
-    "box-decoration-break", "box-reflect", "fill", "fill-opacity", "fill-rule",
-    "font-feature-settings", "font-language-override", "font-palette", "font-variant",
-    "font-variant-alternates", "font-variant-east-asian", "font-variant-ligatures",
-    "font-variant-numeric", "hanging-punctuation", "initial-letter", "marker",
-    "marker-end", "marker-mid", "marker-start", "mask", "mask-clip", "mask-composite",
-    "mask-image", "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size",
-    "mask-type", "offset", "offset-anchor", "offset-distance", "offset-path",
-    "offset-position", "offset-rotate", "paint-order", "stroke", "stroke-dasharray",
-    "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
-    "stroke-opacity", "stroke-width",
+    "accent-color", "all", "background-color", "block-size",
+    "border-block-color", "border-block-end-color", "border-block-start-color", "border-bottom-color",
+    "border-color", "border-inline-color", "border-inline-end-color", "border-inline-start-color",
+    "border-left-color", "border-right-color", "border-top-color", "bottom",
+    "box-decoration-break", "box-reflect", "caret-color", "color",
+    "column-rule-color", "display", "fill", "fill-opacity",
+    "fill-rule", "font-feature-settings", "font-language-override", "font-palette",
+    "font-size", "font-variant", "font-variant-alternates", "font-variant-east-asian",
+    "font-variant-ligatures", "font-variant-numeric", "font-weight", "hanging-punctuation",
+    "height", "initial-letter", "inline-size", "inset",
+    "inset-block", "inset-block-end", "inset-block-start", "inset-inline",
+    "inset-inline-end", "inset-inline-start", "left", "margin",
+    "margin-block", "margin-block-end", "margin-block-start", "margin-bottom",
+    "margin-inline", "margin-inline-end", "margin-inline-start", "margin-left",
+    "margin-right", "margin-top", "marker", "marker-end",
+    "marker-mid", "marker-start", "mask", "mask-clip",
+    "mask-composite", "mask-image", "mask-mode", "mask-origin",
+    "mask-position", "mask-repeat", "mask-size", "mask-type",
+    "max-block-size", "max-height", "max-inline-size", "max-width",
+    "min-block-size", "min-height", "min-inline-size", "min-width",
+    "offset", "offset-anchor", "offset-distance", "offset-path",
+    "offset-position", "offset-rotate", "opacity", "outline-color",
+    "overflow", "overflow-x", "overflow-y",
+    "overscroll-behavior", "overscroll-behavior-block", "overscroll-behavior-inline", "overscroll-behavior-x", "overscroll-behavior-y",
+    "padding", "padding-block", "padding-block-end", "padding-block-start",
+    "padding-bottom", "padding-inline", "padding-inline-end", "padding-inline-start",
+    "padding-left", "padding-right", "padding-top", "paint-order",
+    "right", "scroll-behavior", "scroll-snap-align", "scroll-snap-stop", "scroll-snap-type",
+    "stroke", "stroke-dasharray", "stroke-dashoffset",
+    "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity",
+    "stroke-width", "text-decoration-color", "text-emphasis-color", "top",
+    "width",
 };
 
 /* strcmp order over the ASCII-lowercased bytes. */
@@ -2542,6 +2614,17 @@ bool tbox_style_declaration_checked(tbox_string_view property) {
             low = middle + 1;
     }
     return false;
+}
+
+bool tbox_style_declaration_valid(tbox_string_view property, tbox_string_view value) {
+    if (!tbox_style_declaration_checked(property)) return true;
+    return tbox_style_values_declaration_valid(property, value) &&
+        tbox_style_opentype_declaration_valid(property, value) &&
+        tbox_style_paint_declaration_valid(property, value) &&
+        tbox_style_motion_declaration_valid(property, value) &&
+        tbox_style_composition_declaration_valid(property, value) &&
+        tbox_style_inline_declaration_valid(property, value) &&
+        tbox_style_svg_declaration_valid(property, value);
 }
 
 bool tbox_style_composition_declaration_valid(tbox_string_view name, tbox_string_view value) {
@@ -3176,21 +3259,36 @@ bool tbox_style_transform_matrix(const tbox_style *style, double x, double y, do
 
 /* ---- clip-path ---- */
 
+static void tbox_style_finish_overflow(tbox_style *style) {
+    /* visible/clip stay non-scrollable together. Paired with a scrollable
+     * value, they compute to auto/hidden respectively (CSS Overflow 3). */
+    bool scrollable_x = style->overflow_x != TBOX_STYLE_OVERFLOW_Y_VISIBLE && style->overflow_x != TBOX_STYLE_OVERFLOW_Y_CLIP;
+    bool scrollable_y = style->overflow_y != TBOX_STYLE_OVERFLOW_Y_VISIBLE && style->overflow_y != TBOX_STYLE_OVERFLOW_Y_CLIP;
+    if (scrollable_y) {
+        if (style->overflow_x == TBOX_STYLE_OVERFLOW_Y_VISIBLE) style->overflow_x = TBOX_STYLE_OVERFLOW_Y_AUTO;
+        else if (style->overflow_x == TBOX_STYLE_OVERFLOW_Y_CLIP) style->overflow_x = TBOX_STYLE_OVERFLOW_Y_HIDDEN;
+    }
+    if (scrollable_x) {
+        if (style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE) style->overflow_y = TBOX_STYLE_OVERFLOW_Y_AUTO;
+        else if (style->overflow_y == TBOX_STYLE_OVERFLOW_Y_CLIP) style->overflow_y = TBOX_STYLE_OVERFLOW_Y_HIDDEN;
+    }
+}
+
 static const tbox_style_keyword tbox_style_overflows[] = {
     { "visible", TBOX_STYLE_OVERFLOW_Y_VISIBLE },
     { "auto",    TBOX_STYLE_OVERFLOW_Y_AUTO    },
-    { "scroll",  TBOX_STYLE_OVERFLOW_Y_AUTO    },
+    { "scroll",  TBOX_STYLE_OVERFLOW_Y_SCROLL  },
     { "hidden",  TBOX_STYLE_OVERFLOW_Y_HIDDEN  },
-    { "clip",    TBOX_STYLE_OVERFLOW_Y_HIDDEN  },
+    { "clip",    TBOX_STYLE_OVERFLOW_Y_CLIP    },
 };
 
 static const tbox_style_keyword tbox_style_text_align_lasts[] = {
     { "auto",    TBOX_STYLE_TEXT_ALIGN_LAST_AUTO    },
     { "left",    TBOX_STYLE_TEXT_ALIGN_LAST_LEFT    },
-    { "start",   TBOX_STYLE_TEXT_ALIGN_LAST_LEFT    },
+    { "start",   TBOX_STYLE_TEXT_ALIGN_LAST_START   },
     { "center",  TBOX_STYLE_TEXT_ALIGN_LAST_CENTER  },
     { "right",   TBOX_STYLE_TEXT_ALIGN_LAST_RIGHT   },
-    { "end",     TBOX_STYLE_TEXT_ALIGN_LAST_RIGHT   },
+    { "end",     TBOX_STYLE_TEXT_ALIGN_LAST_END     },
     { "justify", TBOX_STYLE_TEXT_ALIGN_LAST_JUSTIFY },
 };
 
@@ -3328,36 +3426,42 @@ static void tbox_style_resolve_extras(const tbox_css_computed_style *computed, c
     decl                          = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("scroll-behavior"));
     style->scroll_behavior_smooth = decl != NULL && tbox_style_is(decl->value, "smooth");
 
-    /* scroll-snap-type: none | [x | y | block | inline | both] [mandatory |
-     * proximity]?; only the axes that include y snap here. */
-    style->scroll_snap_type = TBOX_STYLE_SCROLL_SNAP_NONE;
-    decl                    = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("scroll-snap-type"));
+    /* Snap type uses physical axes; target alignment retains block/inline. */
+    style->scroll_snap_type = style->scroll_snap_type_x = TBOX_STYLE_SCROLL_SNAP_NONE;
+    decl = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("scroll-snap-type"));
     if (decl != NULL) {
         tbox_string_view tokens[3];
         size_t n = tbox_style_tokens(decl->value, tokens, 3);
         if (n == 1 || n == 2) {
-            bool vertical   = tbox_style_is(tokens[0], "y") || tbox_style_is(tokens[0], "block") || tbox_style_is(tokens[0], "both");
-            bool axis       = vertical || tbox_style_is(tokens[0], "x") || tbox_style_is(tokens[0], "inline");
-            bool mandatory  = n == 2 && tbox_style_is(tokens[1], "mandatory");
+            bool vertical_writing = style->writing_mode != TBOX_STYLE_WRITING_MODE_HORIZONTAL_TB;
+            bool both = tbox_style_is(tokens[0], "both");
+            bool x = both || tbox_style_is(tokens[0], "x") ||
+                tbox_style_is(tokens[0], vertical_writing ? "block" : "inline");
+            bool y = both || tbox_style_is(tokens[0], "y") ||
+                tbox_style_is(tokens[0], vertical_writing ? "inline" : "block");
+            bool mandatory = n == 2 && tbox_style_is(tokens[1], "mandatory");
             bool strictness = n == 1 || mandatory || tbox_style_is(tokens[1], "proximity");
-            if (axis && strictness && vertical)
-                style->scroll_snap_type = mandatory ? TBOX_STYLE_SCROLL_SNAP_MANDATORY : TBOX_STYLE_SCROLL_SNAP_PROXIMITY;
+            if (strictness) {
+                tbox_style_scroll_snap_type type = mandatory ? TBOX_STYLE_SCROLL_SNAP_MANDATORY : TBOX_STYLE_SCROLL_SNAP_PROXIMITY;
+                if (x) style->scroll_snap_type_x = type;
+                if (y) style->scroll_snap_type = type;
+            }
         }
     }
-    /* scroll-snap-align: one or two of none | start | end | center (block,
-     * then inline); the block one is used. */
-    style->scroll_snap_align = TBOX_STYLE_SCROLL_SNAP_ALIGN_NONE;
-    decl                     = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("scroll-snap-align"));
+    style->scroll_snap_align = style->scroll_snap_align_inline = TBOX_STYLE_SCROLL_SNAP_ALIGN_NONE;
+    decl = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("scroll-snap-align"));
     if (decl != NULL) {
+        static const tbox_style_keyword aligns[] = {
+            {"none", TBOX_STYLE_SCROLL_SNAP_ALIGN_NONE}, {"start", TBOX_STYLE_SCROLL_SNAP_ALIGN_START},
+            {"end", TBOX_STYLE_SCROLL_SNAP_ALIGN_END}, {"center", TBOX_STYLE_SCROLL_SNAP_ALIGN_CENTER},
+        };
         tbox_string_view tokens[3];
         size_t n = tbox_style_tokens(decl->value, tokens, 3);
-        if (n == 1 || n == 2) {
-            if (tbox_style_is(tokens[0], "start"))
-                style->scroll_snap_align = TBOX_STYLE_SCROLL_SNAP_ALIGN_START;
-            else if (tbox_style_is(tokens[0], "center"))
-                style->scroll_snap_align = TBOX_STYLE_SCROLL_SNAP_ALIGN_CENTER;
-            else if (tbox_style_is(tokens[0], "end"))
-                style->scroll_snap_align = TBOX_STYLE_SCROLL_SNAP_ALIGN_END;
+        int block, inline_value;
+        if ((n == 1 || n == 2) && tbox_style_lookup(tokens[0], aligns, TBOX_STYLE_COUNT(aligns), &block) &&
+            tbox_style_lookup(tokens[n - 1], aligns, TBOX_STYLE_COUNT(aligns), &inline_value)) {
+            style->scroll_snap_align = (tbox_style_scroll_snap_align)block;
+            style->scroll_snap_align_inline = (tbox_style_scroll_snap_align)inline_value;
         }
     }
     decl                           = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("scroll-snap-stop"));
@@ -3377,32 +3481,34 @@ static void tbox_style_resolve_extras(const tbox_css_computed_style *computed, c
     if (decl != NULL && tbox_style_lookup(decl->value, resizes, sizeof(resizes) / sizeof(resizes[0]), &value))
         style->resize = (tbox_style_resize)value;
 
-    /* overscroll-behavior: one or two of auto | contain | none (x, then y);
-     * -y and -block set the vertical axis alone. There is no horizontal
-     * scrolling, so the x/inline forms have nothing to change. */
+    /* Physical shorthand axes, with logical aliases mapped by writing mode. */
     static const tbox_style_keyword overscrolls[] = {
-        { "auto",    TBOX_STYLE_OVERSCROLL_AUTO    },
-        { "contain", TBOX_STYLE_OVERSCROLL_CONTAIN },
-        { "none",    TBOX_STYLE_OVERSCROLL_NONE    },
+        {"auto", TBOX_STYLE_OVERSCROLL_AUTO}, {"contain", TBOX_STYLE_OVERSCROLL_CONTAIN}, {"none", TBOX_STYLE_OVERSCROLL_NONE},
     };
-    static const char *const overscroll_names[]            = { "overscroll-behavior", "overscroll-behavior-y", "overscroll-behavior-block" };
-    const tbox_css_resolved_declaration *overscroll_winner = NULL;
-    style->overscroll_y                                    = TBOX_STYLE_OVERSCROLL_AUTO;
+    static const char *const overscroll_names[] = {"overscroll-behavior", "overscroll-behavior-y", "overscroll-behavior-x",
+        "overscroll-behavior-block", "overscroll-behavior-inline"};
+    const tbox_css_resolved_declaration *overscroll_winners[2] = {NULL, NULL};
+    style->overscroll_y = style->overscroll_x = TBOX_STYLE_OVERSCROLL_AUTO;
     for (size_t n = 0; n < TBOX_STYLE_COUNT(overscroll_names); n++) {
         decl = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr(overscroll_names[n]));
-        if (decl == NULL)
-            continue;
+        if (decl == NULL) continue;
         tbox_string_view tokens[3];
         size_t count = tbox_style_tokens(decl->value, tokens, 3);
         int values[2];
-        if (count == 0 || count > (n == 0 ? 2u : 1u))
-            continue;
-        if (!tbox_style_lookup(tokens[0], overscrolls, TBOX_STYLE_COUNT(overscrolls), &values[0]))
-            continue;
-        if (count == 2 && !tbox_style_lookup(tokens[1], overscrolls, TBOX_STYLE_COUNT(overscrolls), &values[1]))
-            continue;
-        if (tbox_style_claim(decl, &overscroll_winner))
-            style->overscroll_y = (tbox_style_overscroll)values[count - 1];
+        if (count == 0 || count > (n == 0 ? 2u : 1u) ||
+            !tbox_style_lookup(tokens[0], overscrolls, TBOX_STYLE_COUNT(overscrolls), &values[0])) continue;
+        values[1] = values[0];
+        if (count == 2 && !tbox_style_lookup(tokens[1], overscrolls, TBOX_STYLE_COUNT(overscrolls), &values[1])) continue;
+        bool logical_x = style->writing_mode != TBOX_STYLE_WRITING_MODE_HORIZONTAL_TB;
+        for (int axis = 0; axis < 2; axis++) {
+            bool horizontal = axis != 0;
+            if (n != 0 && horizontal != (n == 2 || (n == 3 && logical_x) || (n == 4 && !logical_x))) continue;
+            if (tbox_style_claim(decl, &overscroll_winners[axis])) {
+                tbox_style_overscroll axis_value = (tbox_style_overscroll)values[n == 0 && !horizontal ? 1 : 0];
+                if (horizontal) style->overscroll_x = axis_value;
+                else style->overscroll_y = axis_value;
+            }
+        }
     }
 
     style->cursor = parent_style != NULL ? parent_style->cursor : TBOX_STYLE_CURSOR_AUTO;
@@ -3499,16 +3605,24 @@ tbox_style tbox_style_resolve(tbox_arena *arena, const tbox_html_node *node, con
 /* The declared (non-keyword) values; tbox_style_resolve_in_viewport adds
  * the CSS-wide keywords on top. */
 
+static void tbox_style_propagate_node_decoration(tbox_style *style, const tbox_html_node *node, const tbox_style *parent) {
+    tbox_style_propagate_decoration(style, parent);
+    if (node != NULL && node->type == TBOX_HTML_NODE_ELEMENT &&
+        tbox_string_view_equal_cstr(node->element.tag_name, "table") &&
+        tbox_html_document_compat_mode(node->owner_document) == TBOX_HTML_QUIRKS)
+        style->decoration_propagated.lines = 0;
+}
+
 /* var() substitution first (custom properties come from the cascade like
  * any declaration), then light-dark() by the element's color scheme, then
  * CSS-wide keywords, then the declared values. */
-static void tbox_style_resolve_full(tbox_style *style, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height, tbox_arena *arena, const tbox_style_font_metrics *metrics, const tbox_style *declared_initial) {
+static void tbox_style_resolve_full_base(tbox_style *style, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height, tbox_arena *arena, const tbox_style_font_metrics *metrics, const tbox_style *declared_initial, const tbox_css_rgba *quirks_color) {
     const tbox_style_custom_properties *inherited = parent_style != NULL ? parent_style->custom_properties : NULL;
     bool vars = tbox_style_vars_present(computed), light_dark = tbox_style_light_dark_present(computed);
     if (!vars && !light_dark) {
-        tbox_style_resolve_keywords(style, arena, node, parent_style, computed, viewport_width, viewport_height, metrics, declared_initial);
+        tbox_style_resolve_keywords(style, arena, node, parent_style, computed, viewport_width, viewport_height, metrics, declared_initial, quirks_color);
         style->custom_properties = inherited;
-        tbox_style_propagate_decoration(style, parent_style);
+        tbox_style_propagate_node_decoration(style, node, parent_style);
         return;
     }
     const tbox_style_custom_properties *own = inherited;
@@ -3520,15 +3634,15 @@ static void tbox_style_resolve_full(tbox_style *style, const tbox_html_node *nod
         /* Without @property, substitution is plain text: no units needed. */
         substituted = tbox_style_vars_substitute(computed, NULL, inherited, arena, &own, true);
     } else if (vars) {
-        tbox_style_resolve_keywords(style, arena, node, parent_style, computed, viewport_width, viewport_height, metrics, declared_initial);
+        tbox_style_resolve_keywords(style, arena, node, parent_style, computed, viewport_width, viewport_height, metrics, declared_initial, quirks_color);
         /* Registered lengths are substituted unzoomed: the property that
          * uses them applies the element's zoom when it parses them. */
         double zoom            = tbox_style_zoom(style);
-        tbox_style_units units = { style->font_size / zoom, style->root_font_size, viewport_width, viewport_height, style->direction_rtl, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, style->ex_ratio, style->ch_ratio };
+        tbox_style_units units = { style->font_size / zoom, style->root_font_size, viewport_width, viewport_height, style->direction_rtl, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, style->ex_ratio, style->ch_ratio, tbox_style_writing_mode_frame(style->root_writing_mode) };
         substituted = tbox_style_vars_substitute(computed, &units, inherited, arena, &own, true);
         /* A substituted font-size can change the environment of registered
          * em/rem lengths. Recompute those from the original declarations. */
-        tbox_style_resolve_keywords(style, arena, node, parent_style, &substituted, viewport_width, viewport_height, metrics, declared_initial);
+        tbox_style_resolve_keywords(style, arena, node, parent_style, &substituted, viewport_width, viewport_height, metrics, declared_initial, quirks_color);
         have_style       = true;
         double font_zoom = tbox_style_zoom(style);
         if (style->font_size / font_zoom != units.font_size || style->root_font_size != units.root_font_size) {
@@ -3544,9 +3658,73 @@ static void tbox_style_resolve_full(tbox_style *style, const tbox_html_node *nod
         have_style  = false;
     }
     if (!have_style)
-        tbox_style_resolve_keywords(style, arena, node, parent_style, &substituted, viewport_width, viewport_height, metrics, declared_initial);
+        tbox_style_resolve_keywords(style, arena, node, parent_style, &substituted, viewport_width, viewport_height, metrics, declared_initial, quirks_color);
     style->custom_properties = own;
-    tbox_style_propagate_decoration(style, parent_style);
+    tbox_style_propagate_node_decoration(style, node, parent_style);
+}
+
+typedef struct tbox_style_rollback_context {
+    const tbox_html_node *node;
+    const tbox_style *parent, *initial;
+    double width, height;
+    tbox_arena *arena;
+    const tbox_style_font_metrics *metrics;
+    const tbox_css_rgba *quirks_color;
+} tbox_style_rollback_context;
+
+static void tbox_style_rollback_resolve(tbox_style *out, const tbox_css_computed_style *computed, const void *userdata) {
+    const tbox_style_rollback_context *ctx = userdata;
+    tbox_style_resolve_full_base(out, ctx->node, ctx->parent, computed, ctx->width, ctx->height, ctx->arena, ctx->metrics, ctx->initial, ctx->quirks_color);
+}
+
+static void tbox_style_blockify(tbox_style *style, const tbox_html_node *node, const tbox_style *parent) {
+    if (style->display >= TBOX_STYLE_DISPLAY_TABLE_CAPTION && style->display <= TBOX_STYLE_DISPLAY_TABLE_CELL && tbox_style_html_image_node(node))
+        style->display = TBOX_STYLE_DISPLAY_INLINE;
+    style->display_before_blockification = style->display;
+    style->display_blockified = false;
+    if (style->display == TBOX_STYLE_DISPLAY_NONE) return;
+    bool item = parent != NULL && (parent->display == TBOX_STYLE_DISPLAY_FLEX || parent->display == TBOX_STYLE_DISPLAY_INLINE_FLEX ||
+        parent->display == TBOX_STYLE_DISPLAY_GRID || parent->display == TBOX_STYLE_DISPLAY_INLINE_GRID);
+    bool root = node != NULL && node->type == TBOX_HTML_NODE_ELEMENT && node->parent != NULL && node->parent->type == TBOX_HTML_NODE_DOCUMENT &&
+        tbox_style_is(node->element.tag_name, "html");
+    if (!item && !root && style->float_side == TBOX_STYLE_FLOAT_NONE && style->position != TBOX_STYLE_POSITION_ABSOLUTE && style->position != TBOX_STYLE_POSITION_FIXED) return;
+    if (!style->display_table_override && node != NULL && node->type == TBOX_HTML_NODE_ELEMENT && tbox_style_is(node->element.tag_name, "table") &&
+        (style->display == TBOX_STYLE_DISPLAY_BLOCK || style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK)) style->display = TBOX_STYLE_DISPLAY_TABLE;
+    style->display_table_override = true;
+    switch (style->display) {
+    case TBOX_STYLE_DISPLAY_INLINE_TABLE: style->display = TBOX_STYLE_DISPLAY_TABLE; break;
+    case TBOX_STYLE_DISPLAY_INLINE_FLEX: style->display = TBOX_STYLE_DISPLAY_FLEX; break;
+    case TBOX_STYLE_DISPLAY_INLINE_GRID: style->display = TBOX_STYLE_DISPLAY_GRID; break;
+    case TBOX_STYLE_DISPLAY_INLINE_BLOCK:
+        style->display_flow_root = false;
+        style->display = TBOX_STYLE_DISPLAY_BLOCK;
+        break;
+    case TBOX_STYLE_DISPLAY_INLINE:
+    case TBOX_STYLE_DISPLAY_TABLE_CAPTION:
+    case TBOX_STYLE_DISPLAY_TABLE_COLUMN_GROUP:
+    case TBOX_STYLE_DISPLAY_TABLE_COLUMN:
+    case TBOX_STYLE_DISPLAY_TABLE_ROW_GROUP:
+    case TBOX_STYLE_DISPLAY_TABLE_HEADER_GROUP:
+    case TBOX_STYLE_DISPLAY_TABLE_FOOTER_GROUP:
+    case TBOX_STYLE_DISPLAY_TABLE_ROW:
+    case TBOX_STYLE_DISPLAY_TABLE_CELL:
+        style->display = TBOX_STYLE_DISPLAY_BLOCK;
+        break;
+    default: break;
+    }
+    style->display_blockified = style->display != style->display_before_blockification;
+}
+
+static void tbox_style_resolve_full(tbox_style *style, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height, tbox_arena *arena, const tbox_style_font_metrics *metrics, const tbox_style *declared_initial, const tbox_css_rgba *quirks_color) {
+    if (node == NULL || node->type != TBOX_HTML_NODE_ELEMENT ||
+        !tbox_string_view_equal_cstr(node->element.tag_name, "table") ||
+        tbox_html_document_compat_mode(node->owner_document) != TBOX_HTML_QUIRKS) quirks_color = NULL;
+    tbox_style_resolve_full_base(style, node, parent_style, computed, viewport_width, viewport_height, arena, metrics, declared_initial, quirks_color);
+    tbox_style_rollback_context ctx = {node, parent_style, declared_initial, viewport_width, viewport_height, arena, metrics, quirks_color};
+    if (tbox_style_rollbacks_present(computed, parent_style != NULL ? parent_style->custom_properties : NULL, arena))
+        tbox_style_rollbacks_apply(style, parent_style, computed, arena, tbox_style_rollback_resolve, &ctx, viewport_width, viewport_height, quirks_color != NULL);
+    tbox_style_finish_overflow(style);
+    tbox_style_blockify(style, node, parent_style);
 }
 
 unsigned int tbox_style_decoration_lines(const tbox_style *style) {
@@ -3557,7 +3735,7 @@ unsigned int tbox_style_decoration_lines(const tbox_style *style) {
 
 void tbox_style_propagate_decoration(tbox_style *style, const tbox_style *parent) {
     style->decoration_propagated.lines = 0;
-    bool atomic = style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK || style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX || style->display == TBOX_STYLE_DISPLAY_INLINE_GRID;
+    bool atomic = style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK || style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX || style->display == TBOX_STYLE_DISPLAY_INLINE_GRID || style->display == TBOX_STYLE_DISPLAY_INLINE_TABLE;
     if (parent == NULL || atomic || style->float_side != TBOX_STYLE_FLOAT_NONE || style->position == TBOX_STYLE_POSITION_ABSOLUTE || style->position == TBOX_STYLE_POSITION_FIXED)
         return;
     style->decoration_propagated = parent->decoration_propagated;
@@ -3572,32 +3750,33 @@ void tbox_style_propagate_decoration(tbox_style *style, const tbox_style *parent
 
 tbox_style tbox_style_resolve_in_viewport(tbox_arena *arena, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height) {
     tbox_style style;
-    tbox_style_resolve_full(&style, node, parent_style, computed, viewport_width, viewport_height, arena, NULL, NULL);
+    tbox_style_resolve_full(&style, node, parent_style, computed, viewport_width, viewport_height, arena, NULL, NULL, NULL);
     return style;
 }
 
 /* `declared_initial`: the style tbox_style_resolve_declared gives an
  * element with nothing declared, for this viewport (NULL: computed here).
  * It is the same for every element, so a tree resolution computes it once. */
-static void tbox_style_resolve_keywords(tbox_style *style, tbox_arena *arena, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height, const tbox_style_font_metrics *metrics, const tbox_style *declared_initial) {
+static void tbox_style_resolve_keywords(tbox_style *style, tbox_arena *arena, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height, const tbox_style_font_metrics *metrics, const tbox_style *declared_initial, const tbox_css_rgba *quirks_color) {
     if (!tbox_style_keywords_present(computed)) {
-        tbox_style_resolve_declared(style, arena, node, parent_style, computed, viewport_width, viewport_height, metrics);
+        tbox_style_resolve_declared(style, arena, node, parent_style, computed, viewport_width, viewport_height, metrics, quirks_color);
         tbox_style_finish_float(style, parent_style);
         return;
     }
     tbox_css_computed_style stripped = tbox_style_keywords_strip(computed);
-    tbox_style_resolve_declared(style, arena, node, parent_style, &stripped, viewport_width, viewport_height, metrics);
+    tbox_style_resolve_declared(style, arena, node, parent_style, &stripped, viewport_width, viewport_height, metrics, quirks_color);
     tbox_style initial;
     if (declared_initial != NULL) {
         initial = *declared_initial;
     } else {
         tbox_css_computed_style empty = { NULL, 0, NULL, { 0 } };
-        tbox_style_resolve_declared(&initial, arena, NULL, NULL, &empty, viewport_width, viewport_height, NULL);
+        tbox_style_resolve_declared(&initial, arena, NULL, NULL, &empty, viewport_width, viewport_height, NULL, NULL);
     }
     /* CSS initial values the resolved "nothing declared" style doesn't
      * carry: display is `inline` (an undeclared element defaults to block
      * here), border widths are `medium` (stored as 0 while the style is
      * none), and border/outline/decoration colors are currentColor. */
+    if (quirks_color != NULL) initial.color = *quirks_color;
     initial.display = TBOX_STYLE_DISPLAY_INLINE;
     for (size_t i = 0; i < 4; i++) {
         initial.border_widths[i] = 3.0;
@@ -3731,12 +3910,13 @@ static double tbox_style_resolve_own_zoom(const tbox_css_computed_style *compute
 tbox_style_resize tbox_style_resize_allowed(const tbox_style *style, bool textarea) {
     if (style == NULL || style->display == TBOX_STYLE_DISPLAY_NONE)
         return TBOX_STYLE_RESIZE_NONE;
-    if (!textarea && style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE && style->overflow_x == TBOX_STYLE_OVERFLOW_Y_VISIBLE)
+    if (!textarea && (style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE || style->overflow_y == TBOX_STYLE_OVERFLOW_Y_CLIP) &&
+        (style->overflow_x == TBOX_STYLE_OVERFLOW_Y_VISIBLE || style->overflow_x == TBOX_STYLE_OVERFLOW_Y_CLIP))
         return TBOX_STYLE_RESIZE_NONE;
     return style->resize;
 }
 
-static void tbox_style_resolve_declared(tbox_style *style, tbox_arena *arena, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height, const tbox_style_font_metrics *metrics) {
+static void tbox_style_resolve_declared(tbox_style *style, tbox_arena *arena, const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_computed_style *computed, double viewport_width, double viewport_height, const tbox_style_font_metrics *metrics, const tbox_css_rgba *quirks_color) {
     /* `node` is used below by width/height's image HTML-attribute
      * fallback (tbox_style_resolve_img_dimension_attribute) -- every other
      * property here is still a pure function of `computed`/`parent_style`,
@@ -3812,9 +3992,8 @@ static void tbox_style_resolve_declared(tbox_style *style, tbox_arena *arena, co
     }
 
     /* `overflow` takes one value for both axes or `x y`; `overflow-x`/
-     * `overflow-y` compete with it by cascade priority. `scroll` behaves
-     * as `auto` (no always-visible scrollbar), and `clip` as `hidden`
-     * (content is not programmatically scrollable in either case here). */
+     * `overflow-y` compete with it by cascade priority. `scroll` keeps its
+     * always-visible bar; clip stays non-scrollable. */
     style->overflow_x                                    = TBOX_STYLE_OVERFLOW_Y_VISIBLE;
     const tbox_css_resolved_declaration *overflow_short = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("overflow"));
     if (overflow_short != NULL) {
@@ -3839,14 +4018,15 @@ static void tbox_style_resolve_declared(tbox_style *style, tbox_arena *arena, co
                 style->overflow_y = (tbox_style_overflow_y)value;
         }
     }
-    /* CSS: `visible` paired with a non-visible value on the other axis
-     * computes to `auto`. */
-    if (style->overflow_x != TBOX_STYLE_OVERFLOW_Y_VISIBLE && style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE)
-        style->overflow_y = TBOX_STYLE_OVERFLOW_Y_AUTO;
-    else if (style->overflow_y != TBOX_STYLE_OVERFLOW_Y_VISIBLE && style->overflow_x == TBOX_STYLE_OVERFLOW_Y_VISIBLE)
-        style->overflow_x = TBOX_STYLE_OVERFLOW_Y_AUTO;
     style->white_space                                = parent_style != NULL ? parent_style->white_space : TBOX_STYLE_WHITE_SPACE_AUTO;
     const tbox_css_resolved_declaration *white_space = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("white-space"));
+    if (white_space == NULL && node != NULL && node->type == TBOX_HTML_NODE_ELEMENT &&
+        (tbox_style_is(node->element.tag_name, "td") || tbox_style_is(node->element.tag_name, "th")) &&
+        tbox_html_node_get_attribute(node, tbox_string_view_from_cstr("nowrap")) != NULL) {
+        tbox_style_length width_hint = tbox_style_cell_dimension_attribute(node, "width");
+        style->white_space = tbox_html_document_compat_mode(node->owner_document) == TBOX_HTML_QUIRKS && width_hint.kind == TBOX_STYLE_LENGTH_PX ?
+            TBOX_STYLE_WHITE_SPACE_NORMAL : TBOX_STYLE_WHITE_SPACE_NOWRAP;
+    }
     if (white_space != NULL) {
         static const struct {
             const char *name;
@@ -3981,6 +4161,7 @@ static void tbox_style_resolve_declared(tbox_style *style, tbox_arena *arena, co
             style->pointer_events_none = false;
     }
     const tbox_css_resolved_declaration *display_decl = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("display"));
+    style->display_table_override = display_decl != NULL || tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("all")) != NULL;
     if (display_decl != NULL) {
         tbox_style_display parsed;
         if (tbox_style_parse_display(display_decl->value, &parsed)) {
@@ -4081,8 +4262,9 @@ static void tbox_style_resolve_declared(tbox_style *style, tbox_arena *arena, co
     style->text_combine_upright = false;
     if (combine != NULL && tbox_style_is(combine->value, "all"))
         style->text_combine_upright = true;
+    style->root_writing_mode = parent_style != NULL ? parent_style->root_writing_mode : style->writing_mode;
     /* root_font_size is kept unzoomed, so rem follows this element's zoom. */
-    tbox_style_units units = { parent_font_size, root_font_size * style->zoom, viewport_width, viewport_height, style->direction_rtl, -1.0, -1.0, style->zoom, tbox_style_writing_mode_frame(style->writing_mode), parent_style != NULL ? parent_style->ex_ratio : 0.0, parent_style != NULL ? parent_style->ch_ratio : 0.0 };
+    tbox_style_units units = { parent_font_size, root_font_size * style->zoom, viewport_width, viewport_height, style->direction_rtl, -1.0, -1.0, style->zoom, tbox_style_writing_mode_frame(style->writing_mode), parent_style != NULL ? parent_style->ex_ratio : 0.0, parent_style != NULL ? parent_style->ch_ratio : 0.0, tbox_style_writing_mode_frame(style->root_writing_mode) };
     tbox_style_container_units(parent_style, &units);
     style->font_size        = tbox_style_resolve_font_size(tbox_style_font_value(computed, &font, "font-size", &font_storage), parent_font_size, &units);
     /* font-synthesis: none | [weight || style || small-caps || position],
@@ -4220,6 +4402,22 @@ static void tbox_style_resolve_declared(tbox_style *style, tbox_arena *arena, co
     style->max_width  = tbox_style_resolve_logical_size(computed, "max-width", vertical ? "max-block-size" : "max-inline-size", &units, true, NULL);
     style->min_height = tbox_style_resolve_logical_size(computed, "min-height", vertical ? "min-inline-size" : "min-block-size", &units, true, NULL);
     style->max_height = tbox_style_resolve_logical_size(computed, "max-height", vertical ? "max-inline-size" : "max-block-size", &units, true, NULL);
+    if (tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("width")) == NULL &&
+        tbox_css_computed_style_find(computed, tbox_string_view_from_cstr(vertical ? "block-size" : "inline-size")) == NULL) {
+        tbox_style_length hint = tbox_style_cell_dimension_attribute(node, "width");
+        if (hint.kind != TBOX_STYLE_LENGTH_AUTO) {
+            style->width = hint;
+            if (hint.kind == TBOX_STYLE_LENGTH_PX) style->width.value *= style->zoom;
+        }
+    }
+    if (tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("height")) == NULL &&
+        tbox_css_computed_style_find(computed, tbox_string_view_from_cstr(vertical ? "inline-size" : "block-size")) == NULL) {
+        tbox_style_length hint = tbox_style_cell_dimension_attribute(node, "height");
+        if (hint.kind != TBOX_STYLE_LENGTH_AUTO) {
+            style->height = hint;
+            if (hint.kind == TBOX_STYLE_LENGTH_PX) style->height.value *= style->zoom;
+        }
+    }
     if (style->width.kind == TBOX_STYLE_LENGTH_AUTO) {
         style->width = tbox_style_resolve_img_dimension_attribute(node, "width");
         style->width.value *= style->zoom;
@@ -4295,7 +4493,9 @@ static void tbox_style_resolve_declared(tbox_style *style, tbox_arena *arena, co
      * conventional choice). */
     const tbox_css_resolved_declaration *color_decl = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("color"));
     tbox_css_rgba color;
-    if (color_decl != NULL && tbox_css_color_parse(color_decl->value, &color)) {
+    if (color_decl == NULL && quirks_color != NULL) {
+        style->color = *quirks_color;
+    } else if (color_decl != NULL && tbox_css_color_parse(color_decl->value, &color)) {
         style->color = color;
     } else if (parent_style != NULL) {
         style->color = parent_style->color;
@@ -4500,7 +4700,7 @@ static void tbox_style_resolve_declared(tbox_style *style, tbox_arena *arena, co
     style->vertical_align = tbox_style_resolve_vertical_align(computed, &units, &style->vertical_align_length);
     /* Synthesized font-variant-position moves glyphs only: atomic inlines
      * (inline-block, inline-flex, images) keep their baseline. */
-    bool atomic_inline = style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK || style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX || style->display == TBOX_STYLE_DISPLAY_INLINE_GRID || (node != NULL && node->type == TBOX_HTML_NODE_ELEMENT && tbox_string_view_equal_ascii_ci(node->element.tag_name, tbox_string_view_from_cstr("img")));
+    bool atomic_inline = style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK || style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX || style->display == TBOX_STYLE_DISPLAY_INLINE_GRID || style->display == TBOX_STYLE_DISPLAY_INLINE_TABLE || (node != NULL && node->type == TBOX_HTML_NODE_ELEMENT && tbox_string_view_equal_ascii_ci(node->element.tag_name, tbox_string_view_from_cstr("img")));
     if (style->vertical_align == TBOX_STYLE_VERTICAL_ALIGN_BASELINE && style->font_variant_position != TBOX_STYLE_FONT_VARIANT_POSITION_NORMAL && !style->font_synthesis_no_position && !atomic_inline)
         style->vertical_align = style->font_variant_position == TBOX_STYLE_FONT_VARIANT_POSITION_SUB ? TBOX_STYLE_VERTICAL_ALIGN_SUB : TBOX_STYLE_VERTICAL_ALIGN_SUPER;
     const tbox_css_resolved_declaration *caption_side = tbox_css_computed_style_find(computed, tbox_string_view_from_cstr("caption-side"));
@@ -4669,7 +4869,7 @@ static void tbox_style_resolve_marker(const tbox_html_node *node, tbox_style *st
     tbox_css_computed_style computed = tbox_css_cascade_resolve_pseudo_element_in_viewport(sources, source_count, node, "marker", 0, viewport_width, viewport_height, reduced_motion, &(tbox_css_query_context){ style->query_container, style->custom_properties });
     if (computed.count > 0) {
         tbox_style marker;
-        tbox_style_resolve_full(&marker, NULL, style, &computed, viewport_width, viewport_height, arena, NULL, NULL);
+        tbox_style_resolve_full(&marker, NULL, style, &computed, viewport_width, viewport_height, arena, NULL, NULL, NULL);
         tbox_style_marker_overrides overrides;
         memset(&overrides, 0, sizeof(overrides));
         overrides.color       = marker.color;
@@ -4690,7 +4890,7 @@ static void tbox_style_resolve_marker(const tbox_html_node *node, tbox_style *st
         /* A style copied from its share model keeps the model's overrides
          * when they are the same, so the two stay alike. */
         if (style->marker == NULL || memcmp(style->marker, &overrides, sizeof(overrides)) != 0) {
-            tbox_style_marker_overrides *copy = tbox_style_group_copy(arena, &overrides, sizeof(overrides));
+            const tbox_style_marker_overrides *copy = tbox_style_group_copy(arena, &overrides, sizeof(overrides));
             if (copy != NULL)
                 style->marker = copy;
         }
@@ -4717,7 +4917,7 @@ static void tbox_style_resolve_generated(const tbox_html_node *node, const tbox_
     const tbox_css_resolved_declaration *content = tbox_css_computed_style_find(&computed, tbox_string_view_from_cstr("content"));
     if (content != NULL && !tbox_style_is(content->value, "none") && !tbox_style_is(content->value, "normal")) {
         tbox_style pseudo;
-        tbox_style_resolve_full(&pseudo, NULL, style, &computed, viewport_width, viewport_height, arena, NULL, NULL);
+        tbox_style_resolve_full(&pseudo, NULL, style, &computed, viewport_width, viewport_height, arena, NULL, NULL, NULL);
         if (tbox_css_computed_style_find(&computed, tbox_string_view_from_cstr("display")) == NULL)
             pseudo.display = TBOX_STYLE_DISPLAY_INLINE;
         if (pseudo.display != TBOX_STYLE_DISPLAY_NONE) {
@@ -4990,7 +5190,7 @@ static bool tbox_style_shares_address(const tbox_style *style) {
            style->display == TBOX_STYLE_DISPLAY_GRID || style->display == TBOX_STYLE_DISPLAY_NONE;
 }
 
-static void tbox_style_resolve_tree_walk(const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_cascade_source *sources, size_t source_count, double viewport_width, double viewport_height, bool reduced_motion, tbox_arena *arena, tbox_vector *items, tbox_style_generated *generated, const tbox_style_counter_styles *counter_styles, bool hidden, const tbox_style_container_sizes *sizes, const tbox_style_font_metrics *metrics, const tbox_style *declared_initial, tbox_style_share *share, size_t parent_class) {
+static void tbox_style_resolve_tree_walk(const tbox_html_node *node, const tbox_style *parent_style, const tbox_css_cascade_source *sources, size_t source_count, double viewport_width, double viewport_height, bool reduced_motion, tbox_arena *arena, tbox_vector *items, tbox_style_generated *generated, const tbox_style_counter_styles *counter_styles, bool hidden, const tbox_style_container_sizes *sizes, const tbox_style_font_metrics *metrics, const tbox_style *declared_initial, tbox_style_share *share, size_t parent_class, const tbox_css_rgba *quirks_color) {
     if (node == NULL) {
         return;
     }
@@ -5019,6 +5219,9 @@ static void tbox_style_resolve_tree_walk(const tbox_html_node *node, const tbox_
         tbox_css_cascade_trace trace        = { .complete = true };
         tbox_vector_init(&trace.guards, arena, sizeof(tbox_css_cascade_guard), 0);
         tbox_css_computed_style computed = found != NULL ? found->computed : tbox_css_cascade_resolve_traced(sources, source_count, node, viewport_width, viewport_height, reduced_motion, &query, shareable ? &trace : NULL);
+        if (tbox_style_rollbacks_present(&computed, parent_style != NULL ? parent_style->custom_properties : NULL, arena)) {
+            shareable = false; skip_slot = NULL;
+        }
         uint64_t share_hash                 = shareable ? tbox_style_share_hash(key_hash, &computed) : 0;
         tbox_style_share_model **share_slot = shareable && found == NULL ? tbox_style_share_slot(share, share_hash, key_hash, node, parent_class, &computed) : NULL;
         if (found == NULL && share_slot != NULL && *share_slot != NULL) {
@@ -5046,7 +5249,7 @@ static void tbox_style_resolve_tree_walk(const tbox_html_node *node, const tbox_
                 memcpy(&node_style, model, sizeof(node_style));
             node_class = found->share_class;
         } else {
-            tbox_style_resolve_full(&node_style, node, parent_style, &computed, viewport_width, viewport_height, arena, metrics, declared_initial);
+            tbox_style_resolve_full(&node_style, node, parent_style, &computed, viewport_width, viewport_height, arena, metrics, declared_initial, quirks_color);
             node_class = share != NULL ? ++share->classes : 0;
         }
         current = as_model ? model : &node_style;
@@ -5099,7 +5302,7 @@ static void tbox_style_resolve_tree_walk(const tbox_html_node *node, const tbox_
     }
 
     for (const tbox_html_node *child = node->first_child; child != NULL; child = child->next_sibling) {
-        tbox_style_resolve_tree_walk(child, effective_parent, sources, source_count, viewport_width, viewport_height, reduced_motion, arena, items, generated, counter_styles, hidden, sizes, metrics, declared_initial, share, node_class);
+        tbox_style_resolve_tree_walk(child, effective_parent, sources, source_count, viewport_width, viewport_height, reduced_motion, arena, items, generated, counter_styles, hidden, sizes, metrics, declared_initial, share, node_class, quirks_color);
     }
 
     if (node->type == TBOX_HTML_NODE_ELEMENT && !hidden && allowed) {
@@ -5110,7 +5313,7 @@ static void tbox_style_resolve_tree_walk(const tbox_html_node *node, const tbox_
             tbox_style *letter     = has_entry ? tbox_arena_alloc(arena, sizeof(*letter)) : NULL;
             if (letter != NULL) {
                 const tbox_style *parent = tbox_style_first_text_parent(node, current, &table);
-                tbox_style_resolve_full(letter, NULL, parent != NULL ? parent : current, &computed, viewport_width, viewport_height, arena, NULL, NULL);
+                tbox_style_resolve_full(letter, NULL, parent != NULL ? parent : current, &computed, viewport_width, viewport_height, arena, NULL, NULL, NULL);
                 letter->display = letter->float_side == TBOX_STYLE_FLOAT_NONE ? TBOX_STYLE_DISPLAY_INLINE : TBOX_STYLE_DISPLAY_BLOCK;
                 letter->position = TBOX_STYLE_POSITION_STATIC;
                 tbox_style *own = tbox_style_table_mutable(&table, node_index, arena);
@@ -5169,6 +5372,10 @@ static const tbox_style_table_index *tbox_style_table_index_build(tbox_arena *ar
     return index;
 }
 
+void tbox_style_table_reindex(tbox_arena *arena, tbox_style_table *table) {
+    table->index_ = tbox_style_table_index_build(arena, table);
+}
+
 /* The ELEMENT nodes in `node`'s subtree, `node` included: the entries
  * tbox_style_resolve_tree_walk adds, before any ::before/::after. */
 static size_t tbox_style_count_elements(const tbox_html_node *node) {
@@ -5188,7 +5395,34 @@ tbox_style_table tbox_style_resolve_tree_in_viewport(tbox_arena *arena, const tb
     return tbox_style_resolve_tree_in_viewport_with_preferences(arena, root, sources, source_count, viewport_width, viewport_height, false, NULL, 0, NULL);
 }
 
+static tbox_css_rgba tbox_style_quirks_body_color(tbox_arena *arena, const tbox_html_node *root,
+    const tbox_css_cascade_source *sources, size_t source_count, double width, double height, bool reduced_motion,
+    const tbox_style_container_sizes *sizes, const tbox_style_font_metrics *metrics, const tbox_style *initial) {
+    tbox_css_rgba color = {0, 0, 0, 255};
+    const tbox_html_node *document = tbox_html_document_root(root->owner_document);
+    const tbox_html_node *html = tbox_html_node_first_element_child(document);
+    if (html == NULL || !tbox_string_view_equal_cstr(html->element.tag_name, "html")) return color;
+    const tbox_html_node *body = NULL;
+    for (const tbox_html_node *child = html->first_child; child != NULL; child = child->next_sibling)
+        if (child->type == TBOX_HTML_NODE_ELEMENT && tbox_string_view_equal_cstr(child->element.tag_name, "body")) { body = child; break; }
+    if (body == NULL) return color;
+    tbox_css_computed_style html_computed = tbox_css_cascade_resolve_in_viewport(sources, source_count, html, width, height, reduced_motion, NULL);
+    tbox_style html_style;
+    tbox_style_resolve_full(&html_style, html, NULL, &html_computed, width, height, arena, metrics, initial, NULL);
+    const tbox_css_query_container *container = tbox_style_query_container(html, &html_style, sizes, arena);
+    if (container != NULL) html_style.query_container = container;
+    tbox_css_query_context query = {html_style.query_container, html_style.custom_properties};
+    tbox_css_computed_style body_computed = tbox_css_cascade_resolve_in_viewport(sources, source_count, body, width, height, reduced_motion, &query);
+    tbox_style body_style;
+    tbox_style_resolve_full(&body_style, body, &html_style, &body_computed, width, height, arena, metrics, initial, NULL);
+    color = body_style.color;
+    tbox_css_computed_style_destroy(&body_computed);
+    tbox_css_computed_style_destroy(&html_computed);
+    return color;
+}
+
 tbox_style_table tbox_style_resolve_tree_in_viewport_with_preferences(tbox_arena *arena, const tbox_html_node *root, const tbox_css_cascade_source *sources, size_t source_count, double viewport_width, double viewport_height, bool reduced_motion, const tbox_style_container_size *container_sizes, size_t container_size_count, const tbox_style_font_metrics *font_metrics) {
+    sources = tbox_css_cascade_prepare_layers(arena, sources, source_count, viewport_width, viewport_height, reduced_motion);
     tbox_style_container_sizes sizes = { container_sizes, container_size_count };
     /* One entry per element, reserved up front: in the arena a growing
      * vector leaves every outgrown copy behind (2-4x the table). Only
@@ -5213,9 +5447,12 @@ tbox_style_table tbox_style_resolve_tree_in_viewport_with_preferences(tbox_arena
     tbox_style *declared_initial = tbox_arena_alloc(arena, sizeof(*declared_initial));
     if (declared_initial != NULL) {
         tbox_css_computed_style empty = { NULL, 0, NULL, { 0 } };
-        tbox_style_resolve_declared(declared_initial, arena, NULL, NULL, &empty, viewport_width, viewport_height, NULL);
+        tbox_style_resolve_declared(declared_initial, arena, NULL, NULL, &empty, viewport_width, viewport_height, NULL, NULL);
     }
-    tbox_style_resolve_tree_walk(root, NULL, sources, source_count, viewport_width, viewport_height, reduced_motion, arena, &items, generated, counter_styles, false, &sizes, font_metrics, declared_initial, &share, 0);
+    bool quirks = root != NULL && tbox_html_document_compat_mode(root->owner_document) == TBOX_HTML_QUIRKS;
+    tbox_css_rgba body_color = quirks ? tbox_style_quirks_body_color(arena, root, sources, source_count,
+        viewport_width, viewport_height, reduced_motion, &sizes, font_metrics, declared_initial) : (tbox_css_rgba){0,0,0,255};
+    tbox_style_resolve_tree_walk(root, NULL, sources, source_count, viewport_width, viewport_height, reduced_motion, arena, &items, generated, counter_styles, false, &sizes, font_metrics, declared_initial, &share, 0, quirks ? &body_color : NULL);
 
     tbox_style_table table = { 0 };
     table.items = (tbox_style_entry *)items.data;

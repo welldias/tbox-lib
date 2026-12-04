@@ -150,6 +150,9 @@
     @supports (transform-style: preserve-3d) {
       .threed-supported { display: block; }
     }
+    @supports not (width: bananas) { .validated-value { display:block; } }
+    @supports (display: revert-layer) { .validated-rollback { display:block; } }
+    .validated-fallback { display:block; color:green; color:not-a-color; }
   </style>
 </head>
 
@@ -168,6 +171,9 @@
     <div class="no webkit">selector(::-webkit-scrollbar)</div>
     <div class="yes custom">(--brand: #2563eb)</div>
     <div class="yes nested">@media + @supports (backdrop-filter)</div>
+    <div class="yes validated-value">not (width: bananas)</div>
+    <div class="yes validated-rollback">(display: revert-layer)</div>
+    <div class="yes validated-fallback">Invalid color preserves the previous green.</div>
   </div>
     </div>
     <div>

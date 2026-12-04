@@ -95,6 +95,9 @@ static char *read_file(const char *path, size_t *out_size) {
     return buffer;
 }
 
+int tbox_test_font_fallback_run(const void *full, size_t full_size);
+int tbox_test_font_bidi_run(const tbox_font_face *face);
+
 int tbox_test_font_run(void) {
     int failures = 0;
 
@@ -108,6 +111,7 @@ int tbox_test_font_run(void) {
     /* 1: tbox_font_face_load at 16px succeeds. */
     tbox_font_face *face = tbox_font_face_load(font_data, font_size, 16.0);
     TBOX_TEST_ASSERT(face != NULL);
+    if (face != NULL) failures += tbox_test_font_bidi_run(face);
 
     if (face != NULL) {
         TBOX_TEST_ASSERT(tbox_font_face_has_glyph(face, 'A'));
@@ -499,8 +503,11 @@ int tbox_test_font_run(void) {
     if (no_resolver_cache != NULL) {
         tbox_string_view family = tbox_test_font_view_from_cstr("Alguma Familia");
         const tbox_font_face *fallback = tbox_font_face_cache_get(no_resolver_cache, tbox_test_font_view_from_cstr(""), false, false, 16.0);
-        TBOX_TEST_ASSERT(fallback != NULL && tbox_font_face_cache_get(no_resolver_cache, family, false, false, 16.0) == fallback);
-        TBOX_TEST_ASSERT(tbox_font_face_cache_get(no_resolver_cache, tbox_test_font_view_from_cstr("A, 'B C'"), false, false, 16.0) == fallback);
+        const tbox_font_face *unknown = tbox_font_face_cache_get(no_resolver_cache, family, false, false, 16.0);
+        const tbox_font_face *unknown_list = tbox_font_face_cache_get(no_resolver_cache, tbox_test_font_view_from_cstr("A, 'B C'"), false, false, 16.0);
+        TBOX_TEST_ASSERT(fallback != NULL && unknown != NULL && unknown->font_data == fallback->font_data);
+        TBOX_TEST_ASSERT(unknown_list != NULL && unknown_list->font_data == fallback->font_data);
+        TBOX_TEST_ASSERT(tbox_font_face_cache_get(no_resolver_cache, family, false, false, 16.0) == unknown);
         TBOX_TEST_ASSERT(tbox_font_face_cache_register(no_resolver_cache, tbox_test_font_view_from_cstr("Local"), 400, false, font_data, font_size));
         const tbox_font_face *local = tbox_font_face_cache_get(no_resolver_cache, tbox_test_font_view_from_cstr("Missing, \"Local\", serif"), false, false, 16.0);
         TBOX_TEST_ASSERT(local != NULL && local != fallback);
@@ -596,6 +603,7 @@ int tbox_test_font_run(void) {
         tbox_font_face_cache_destroy(ot_cache);
     }
 
+    failures += tbox_test_font_fallback_run(font_data, font_size);
     free(font_data);
 
     return failures;

@@ -25,6 +25,12 @@ typedef enum tbox_html_node_type {
     TBOX_HTML_NODE_DOCTYPE,
 } tbox_html_node_type;
 
+typedef enum tbox_html_compat_mode {
+    TBOX_HTML_NO_QUIRKS,
+    TBOX_HTML_LIMITED_QUIRKS,
+    TBOX_HTML_QUIRKS,
+} tbox_html_compat_mode;
+
 /* name is lowercase ASCII, copied into the owning document's arena. value is
  * preserved verbatim from the source; an empty (size == 0) value means the
  * attribute was written without a value (a boolean attribute). */
@@ -84,11 +90,33 @@ typedef struct tbox_html_node {
  * NUL-terminated) and returns a document tree allocated entirely inside an
  * arena owned by the returned document. Malformed HTML is tolerated (the
  * parser never fails on bad markup), and so is malformed UTF-8: each
- * invalid sequence becomes U+FFFD. Returns NULL only on allocation
- * failure. */
+ * invalid sequence becomes U+FFFD. Preserves the original fragment/root
+ * contract (no implicit html/head/body); use _document for complete
+ * documents and _fragment for parsing in an element's context. Returns
+ * NULL only on allocation failure. */
 tbox_html_document *tbox_html_parse(const char *input, size_t length);
 
+/* Parses a complete HTML document, creating html/head/body when omitted.
+ * Unlike tbox_html_parse's existing fragment contract, content before and
+ * after explicit body/html closings belongs to the same document element;
+ * non-void HTML elements ignore the self-closing slash. Scripts remain
+ * inert. Same ownership and tolerance rules as tbox_html_parse. */
+tbox_html_document *tbox_html_parse_document(const char *input, size_t length);
+
+/* Parses inner HTML in an element's context (e.g. table, tr or textarea).
+ * The result's DOCUMENT root holds the fragment children, without the
+ * context wrapper. The context is read only and may belong to another
+ * document; the result owns every node/string and needs _destroy. NULL
+ * for a NULL/non-element context. Scripts are inert; HTML self-closing
+ * syntax follows document mode. Foreign namespace parsing is partial. */
+tbox_html_document *tbox_html_parse_fragment(const char *input, size_t length, const tbox_html_node *context);
+
 const tbox_html_node *tbox_html_document_root(const tbox_html_document *document);
+
+/* Fixed at parsing time: document mode classifies DOCTYPE, contextual
+ * fragments inherit their context's mode, legacy parsing uses NO_QUIRKS.
+ * NULL returns NO_QUIRKS. CSS/layout compatibility quirks are still partial. */
+tbox_html_compat_mode tbox_html_document_compat_mode(const tbox_html_document *document);
 
 /* Grows by one or more on every change to the tree, attributes or text
  * made through this header's mutation functions (and on control state

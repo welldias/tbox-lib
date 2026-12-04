@@ -76,6 +76,14 @@ int tbox_test_grid_run(tbox_font_face_cache *fonts) {
     int failures     = 0;
     const char *html = "<div id='g'><div id='a'></div><div id='b'></div><div id='c'></div><div id='d'></div></div>";
     {
+        const tbox_grid_expected floats[] = {{"a", 0, 0, 100, 40}, {"b", 0, 50, 100, 20}};
+        failures += tbox_grid_check(fonts, "<div id='g'><div id='a'><i></i></div><div id='b'></div></div>",
+            "#g{display:grid;width:100px;grid-template-columns:100px;gap:10px}i{float:left;width:20px;height:40px}#b{height:20px}", floats, 2);
+        const tbox_grid_expected margins[] = {{"a", 0, 0, 100, 45}, {"p", 0, 10, 100, 20}, {"b", 0, 55, 100, 20}};
+        failures += tbox_grid_check(fonts, "<div id='g'><div id='a'><p id='p'></p></div><div id='b'></div></div>",
+            "#g{display:grid;width:100px;grid-template-columns:100px;gap:10px}#p{height:20px;margin:10px 0 15px}#b{height:20px}", margins, 3);
+    }
+    {
         const tbox_grid_expected expected[] = {
             { "g", 0,                    0,  400,       50 },
             { "a", 0,                    0,  100,       20 },

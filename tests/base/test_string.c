@@ -8,6 +8,16 @@
 int tbox_test_string_run(void) {
     int failures = 0;
 
+    {
+        tbox_string_view empty = tbox_string_view_make(NULL, 0);
+        TBOX_TEST_ASSERT(tbox_string_view_compare(empty, empty) == 0);
+        TBOX_TEST_ASSERT(tbox_string_view_compare(empty, tbox_string_view_from_cstr("a")) < 0);
+        TBOX_TEST_ASSERT(tbox_string_view_compare(tbox_string_view_from_cstr("amp"), tbox_string_view_from_cstr("amp;")) < 0);
+        TBOX_TEST_ASSERT(tbox_string_view_compare(tbox_string_view_from_cstr("amp;"), tbox_string_view_from_cstr("amp")) > 0);
+        TBOX_TEST_ASSERT(tbox_string_view_compare(tbox_string_view_make("a\0b", 3), tbox_string_view_make("a\0c", 3)) < 0);
+        TBOX_TEST_ASSERT(tbox_string_view_compare(tbox_string_view_from_cstr("\xc3\xa9"), tbox_string_view_from_cstr("z")) > 0);
+    }
+
     /* 1: equal. */
     {
         tbox_string_view a = tbox_string_view_make("hello", 5);

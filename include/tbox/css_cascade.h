@@ -64,15 +64,11 @@ typedef struct tbox_css_specificity {
     unsigned int c;
 } tbox_css_specificity;
 
-/* Computes the specificity of `selector`. CSS2.1 has no "::" syntax, so
- * tbox_css_simple_selector_kind's PSEUDO covers both pseudo-classes and
- * pseudo-elements (see <tbox/css_parser.h>); this function tells them apart
- * by name -- "before", "after", "first-line" and "first-letter"
- * (case-insensitive) count as pseudo-elements (bucket c); every other name
- * (including "first-child"/"last-child", the only ones
- * tbox_css_selector_matches currently implements) counts as a pseudo-class
- * (bucket b). This classifies by CSS2.1 semantics, independent of which
- * pseudo-classes/elements the matching engine actually supports today.
+/* Computes specificity, including the most specific valid argument of
+ * :is()/:not()/:has(), independent of which argument matches. :where()
+ * contributes zero. Pseudo-elements count in bucket c, ordinary
+ * pseudo-classes in bucket b. The legacy single-item :not AST remains
+ * supported when no functional list is present.
  * selector == NULL returns {0, 0, 0}. */
 tbox_css_specificity tbox_css_cascade_specificity(const tbox_css_selector *selector);
 
@@ -175,6 +171,7 @@ typedef struct tbox_css_resolved_declaration {
     bool registered_default; /* no declaration: use registration inheritance/initial */
     size_t source_order; /* order among matching declarations, across all sources */
     bool presentation_attribute; /* SVG: below every author stylesheet layer */
+    unsigned layer_order; /* effective order across sources; 0 falls back to ruleset->layer */
 } tbox_css_resolved_declaration;
 
 /* Compares the full cascade priority of two resolved declarations, even

@@ -33,6 +33,19 @@ static tbox_rect tbox_damage_intersect(tbox_rect a, tbox_rect b) {
     return (tbox_rect){ x0, y0, x1 > x0 ? x1 - x0 : 0.0, y1 > y0 ? y1 - y0 : 0.0 };
 }
 
+tbox_rect tbox_raster_clip_rect(const tbox_paint_op *op, tbox_rect bounds) {
+    tbox_rect clip = op->clip;
+    if (op->clip_axis == TBOX_PAINT_CLIP_X) {
+        clip.y      = bounds.y;
+        clip.height = bounds.height;
+    }
+    if (op->clip_axis == TBOX_PAINT_CLIP_Y) {
+        clip.x     = bounds.x;
+        clip.width = bounds.width;
+    }
+    return tbox_damage_intersect(bounds, clip);
+}
+
 static bool tbox_damage_empty(tbox_rect r) {
     return r.width <= 0.0 || r.height <= 0.0;
 }
@@ -69,7 +82,10 @@ bool tbox_raster_op_bounds_in(const tbox_paint_op *op, tbox_rect area, tbox_rect
     case TBOX_PAINT_TEXT_RUN: {
         /* Glyphs may overhang the run's line box (italics, descenders,
          * tight line-height, letter-spacing), so pad by half a line. */
-        double pad = (op->face != NULL ? tbox_font_face_line_height(op->face) * 0.5 : 0.0) + fabs(op->letter_spacing) + fmax(0.0, op->text_stroke_width) * 0.5 + 1.0;
+        double height = op->face != NULL ? tbox_font_face_line_height(op->face) : 0.0;
+        for (size_t g = 0; g < op->glyph_count; g++)
+            if (op->glyphs[g].font != NULL) height = fmax(height, tbox_font_face_line_height(op->glyphs[g].font));
+        double pad = height * 0.5 + fabs(op->letter_spacing) + fmax(0.0, op->text_stroke_width) * 0.5 + 1.0;
         r = (tbox_rect){ r.x - pad, r.y - pad, r.width + 2.0 * pad, r.height + 2.0 * pad };
         break;
     }
@@ -97,7 +113,7 @@ bool tbox_raster_op_bounds_in(const tbox_paint_op *op, tbox_rect area, tbox_rect
         break;
     }
     if (op->has_clip)
-        r = tbox_damage_intersect(r, op->clip);
+        r = tbox_raster_clip_rect(op, r);
     if (op->has_rounded_clip)
         r = tbox_damage_intersect(r, op->rounded_clip);
     *out = tbox_damage_empty(r) ? (tbox_rect){ 0.0, 0.0, 0.0, 0.0 } : tbox_damage_snap_in(r, area);
@@ -139,7 +155,7 @@ static bool tbox_raster_layer_item_bounds(const tbox_display_list *list, size_t 
     tbox_rect r = { content.x - extent, content.y - extent, content.width + 2.0 * extent, content.height + 2.0 * extent };
     if (op->has_transform)
         r = tbox_raster_transform_bounds(op->transform, (tbox_rect){ r.x - 1.0, r.y - 1.0, r.width + 2.0, r.height + 2.0 });
-    if (op->has_clip) r = tbox_damage_intersect(r, op->clip);
+    if (op->has_clip) r = tbox_raster_clip_rect(op, r);
     if (op->has_rounded_clip) r = tbox_damage_intersect(r, op->rounded_clip);
     *out = tbox_damage_snap_in(r, area);
     return !tbox_damage_empty(*out);
@@ -285,6 +301,7 @@ static uint64_t tbox_damage_hash_op(const tbox_paint_op *op) {
     hash = tbox_damage_mix_int(hash, (long long)op->glyph_count);
     for (size_t i = 0; i < op->glyph_count; i++) {
         hash = tbox_damage_mix_int(hash, (long long)op->glyphs[i].id);
+        hash = tbox_damage_mix_pointer(hash, op->glyphs[i].font);
         hash = tbox_damage_mix_double(hash, op->glyphs[i].x);
         hash = tbox_damage_mix_double(hash, op->glyphs[i].y);
     }
@@ -321,6 +338,7 @@ static uint64_t tbox_damage_hash_op(const tbox_paint_op *op) {
         hash = tbox_damage_mix_color(hash, filter->shadow.color);
     }
     hash = tbox_damage_mix_int(hash, op->has_clip);
+    if (op->has_clip) hash = tbox_damage_mix_int(hash, op->clip_axis);
     if (op->has_clip)
         hash = tbox_damage_mix_rect(hash, op->clip);
     hash = tbox_damage_mix_int(hash, op->has_rounded_clip);

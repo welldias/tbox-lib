@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "base/tbox_bidi.h"
+#include "font/tbox_font_bidi.h"
 
 #define TBOX_LAYOUT_BIDI_STACK 64
 
@@ -90,6 +91,7 @@ tbox_layout_word_bidi *tbox_layout_resolve_bidi(tbox_arena *arena, const tbox_la
     uint32_t active[TBOX_LAYOUT_BIDI_STACK];
     size_t active_count = 0, active_overflow = 0;
     uint8_t base        = plaintext ? TBOX_BIDI_LEVEL_AUTO : rtl ? 1 : 0;
+    uint8_t inline_base = rtl ? 1 : 0;
 
     /* One paragraph per forced break: the hard-break word ends it, and the
      * marks still open are opened again in the next one (CSS Writing
@@ -109,7 +111,7 @@ tbox_layout_word_bidi *tbox_layout_resolve_bidi(tbox_arena *arena, const tbox_la
             free(levels);
             free(starts);
             for (size_t w = p0; w <= last; w++)
-                result[w] = (tbox_layout_word_bidi){ NULL, rtl, rtl, rtl };
+                result[w] = (tbox_layout_word_bidi){ NULL, rtl, rtl, rtl, inline_base };
             p0 = last + 1;
             continue;
         }
@@ -135,7 +137,7 @@ tbox_layout_word_bidi *tbox_layout_resolve_bidi(tbox_arena *arena, const tbox_la
             }
             starts[w - p0] = n;
             if (word->atomic != NULL || word->image != NULL)
-                text[n++] = 0xFFFC; /* an atomic inline is a neutral */
+                text[n++] = word->positioned ? 0x2060 : 0xFFFC; /* anchors are removed by UBA */
             else if (!word->hard_break)
                 for (size_t at = 0; at < word->text.size;)
                     at = tbox_utf8_decode(word->text.data, word->text.size, at, &text[n++]);
@@ -149,11 +151,13 @@ tbox_layout_word_bidi *tbox_layout_resolve_bidi(tbox_arena *arena, const tbox_la
         }
         uint8_t paragraph_level;
         tbox_bidi_resolve(text, n, base, levels, &paragraph_level);
+        if (plaintext) inline_base = tbox_bidi_first_strong_level(text, n, inline_base);
 
         for (size_t w = p0; w <= last; w++) {
             const tbox_layout_word *word = &words[w];
             tbox_layout_word_bidi *slot  = &result[w];
             slot->paragraph_level        = paragraph_level;
+            slot->inline_base            = inline_base;
             slot->gap_level              = gaps[w - p0] != SIZE_MAX ? levels[gaps[w - p0]] : paragraph_level;
             slot->level                  = paragraph_level;
             size_t k                     = starts[w - p0];
@@ -281,6 +285,10 @@ double tbox_layout_build_bidi_line_runs(tbox_arena *arena, const tbox_layout_wor
         const tbox_layout_word *word   = &words[i];
         const tbox_layout_word_bidi *b = &bidi[i];
         if (word->floating != NULL) continue;
+        if (word->positioned) {
+            tbox_layout_new_piece(&pieces, arena, i, TBOX_LAYOUT_PIECE_OBJECT, b->level);
+            continue;
+        }
         size_t before_index = previous;
         previous = i;
         if (before_index != SIZE_MAX) {
@@ -309,6 +317,10 @@ double tbox_layout_build_bidi_line_runs(tbox_arena *arena, const tbox_layout_wor
                 piece->width = word->width;
                 piece->text  = word->text;
             }
+            continue;
+        }
+        if (word->empty_inline && word->face != NULL) {
+            tbox_layout_new_piece(&pieces, arena, i, TBOX_LAYOUT_PIECE_TEXT, b->level);
             continue;
         }
         if (word->text.size == 0 || word->face == NULL)
@@ -404,8 +416,11 @@ double tbox_layout_build_bidi_line_runs(tbox_arena *arena, const tbox_layout_wor
             tbox_layout_emit_bidi_run(arena, items, group, group_count, words, line, line_y, content_x, block_face, x, runs);
             group_count = 0;
             if (word->atomic != NULL) {
-                double y = tbox_layout_atomic_top(word->style, word->face, word->atomic_ascent, word->image_height, line, line_y, block_face);
-                tbox_layout_translate(word->atomic, content_x + x - word->atomic->margin_box.x, y - word->atomic->margin_box.y);
+                bool block_anchor = word->positioned && tbox_layout_static_block(word->atomic->style);
+                double y = word->positioned ? line_y + (block_anchor && piece->word > line->start ? line->height : 0) :
+                    tbox_layout_atomic_top(word->style, word->face, word->atomic_ascent, word->image_height, line, line_y, block_face);
+                double anchor_space = word->positioned ? ((piece->level & 1) ? -word->space_width : word->space_width) : 0;
+                tbox_layout_translate(word->atomic, content_x + x + anchor_space - word->atomic->margin_box.x, y - word->atomic->margin_box.y);
             } else {
                 tbox_vector none;
                 tbox_vector_init(&none, arena, sizeof(tbox_glyph), 0);
@@ -434,76 +449,14 @@ double tbox_layout_build_bidi_line_runs(tbox_arena *arena, const tbox_layout_wor
 }
 
 double tbox_layout_bidi_caret_x(const tbox_font_face *face, double letter_spacing, tbox_string_view text, size_t offset, bool rtl) {
-    bool needed = rtl;
-    for (size_t at = 0; at < text.size && !needed;) {
-        uint32_t codepoint;
-        at     = tbox_utf8_decode(text.data, text.size, at, &codepoint);
-        needed = codepoint >= 0x0590 && tbox_bidi_class_is_rtl_trigger(tbox_bidi_class_of(codepoint));
-    }
-    if (!needed || face == NULL || text.size == 0)
-        return tbox_text_prefix_width(face, letter_spacing, text, offset);
-
-    size_t count       = tbox_string_view_codepoint_count(text);
-    uint32_t *cps      = malloc(count * sizeof(*cps));
-    uint8_t *levels    = malloc(count + 1);
-    size_t *starts     = malloc((count + 1) * sizeof(*starts));
-    uint8_t *run_level = malloc(count);
-    size_t *order      = malloc(count * sizeof(*order));
-    double *widths     = malloc(count * sizeof(*widths));
-    double result      = 0.0;
-    if (cps != NULL && levels != NULL && starts != NULL && run_level != NULL && order != NULL && widths != NULL) {
-        size_t n = 0;
-        for (size_t at = 0; at < text.size; n++) {
-            starts[n] = at;
-            at        = tbox_utf8_decode(text.data, text.size, at, &cps[n]);
-        }
-        starts[n] = text.size;
-        uint8_t paragraph;
-        tbox_bidi_resolve(cps, n, rtl ? 1 : 0, levels, &paragraph);
-        tbox_bidi_reset_line(cps, 0, n, paragraph, levels);
-        /* same-level stretches, as the line builder cuts them */
-        size_t *bounds = malloc((n + 1) * sizeof(*bounds));
-        if (bounds != NULL) {
-            size_t runs             = 0;
-            const size_t *run_start = starts; /* byte offset of each codepoint */
-            for (size_t i = 0; i < n; i++)
-                if (i == 0 || levels[i] != levels[i - 1]) {
-                    bounds[runs]    = i;
-                    run_level[runs] = levels[i];
-                    runs++;
-                }
-            bounds[runs] = n;
-            for (size_t r = 0; r < runs; r++)
-                widths[r] = tbox_font_measure_text_spaced(face, tbox_string_view_make(text.data + run_start[bounds[r]], run_start[bounds[r + 1]] - run_start[bounds[r]]), letter_spacing);
-            tbox_bidi_reorder(run_level, runs, order);
-            /* the stretch holding the character after the caret, or the
-             * last one (its end edge) at the end of the text */
-            size_t target = runs - 1;
-            for (size_t r = 0; r < runs; r++)
-                if (offset >= run_start[bounds[r]] && offset < run_start[bounds[r + 1]])
-                    target = r;
-            double x = 0.0;
-            for (size_t v = 0; v < runs; v++) {
-                size_t r = order[v];
-                if (r == target) {
-                    tbox_string_view piece = tbox_string_view_make(text.data + run_start[bounds[r]], run_start[bounds[r + 1]] - run_start[bounds[r]]);
-                    size_t inside          = offset > run_start[bounds[r]] ? offset - run_start[bounds[r]] : 0;
-                    if (inside > piece.size)
-                        inside = piece.size;
-                    double before = tbox_text_prefix_width(face, letter_spacing, piece, inside);
-                    result        = (run_level[r] & 1) ? x + widths[r] - before : x + before;
-                    break;
-                }
-                x += widths[r];
-            }
-            free(bounds);
-        }
-    }
-    free(cps);
-    free(levels);
-    free(starts);
-    free(run_level);
-    free(order);
-    free(widths);
-    return result;
+    if (face == NULL || text.size == 0) return 0;
+    tbox_arena arena = tbox_arena_create(0);
+    tbox_text_bidi_paragraph paragraph;
+    tbox_text_bidi_line line;
+    double x = 0;
+    if (tbox_text_bidi_resolve(&arena, text, rtl ? 1 : 0, false, &paragraph) &&
+        tbox_text_bidi_make_line(&arena, &paragraph, 0, text.size, face, letter_spacing, &line))
+        x = tbox_text_bidi_caret(&line, offset, false);
+    tbox_arena_destroy(&arena);
+    return x;
 }

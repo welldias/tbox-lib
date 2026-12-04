@@ -1,4 +1,5 @@
 #include "tbox_context_internal.h"
+#include "render/tbox_render_internal.h"
 
 /* `resize`: a handle in the bottom inline-end corner of the padding box
  * (bottom-right, bottom-left under `direction: rtl`) that the user drags
@@ -37,7 +38,7 @@ bool tbox_context_resizer_rect(const tbox_layout_box *box, tbox_rect *out) {
 static const tbox_layout_box *tbox_context_resizer_search(const tbox_layout_box *box, double x, double y, bool has_clip, tbox_rect clip) {
     const tbox_layout_box *last = NULL;
     for (; box != NULL; box = box->next_sibling) {
-        if (has_clip && !tbox_context_point_in_rect(clip, x, y))
+        if (has_clip && !tbox_render_clip_contains(clip, x, y))
             continue;
         if (!tbox_context_in_polygon_clips(box, x, y))
             continue;
@@ -46,8 +47,8 @@ static const tbox_layout_box *tbox_context_resizer_search(const tbox_layout_box 
             last = box;
         bool child_has_clip  = has_clip;
         tbox_rect child_clip = clip;
-        if (box->style != NULL && box->style->overflow_y != TBOX_STYLE_OVERFLOW_Y_VISIBLE) {
-            child_clip     = has_clip ? tbox_context_rect_intersection(clip, box->padding_box) : box->padding_box;
+        if (box->style != NULL && (box->style->overflow_y != TBOX_STYLE_OVERFLOW_Y_VISIBLE || box->style->overflow_x != TBOX_STYLE_OVERFLOW_Y_VISIBLE)) {
+            child_clip     = has_clip ? tbox_context_rect_intersection(clip, tbox_render_overflow_clip(box)) : tbox_render_overflow_clip(box);
             child_has_clip = true;
         }
         const tbox_layout_box *child = tbox_context_resizer_search(box->first_child, x, y, child_has_clip, child_clip);

@@ -1,4 +1,5 @@
 #include "tbox_context_internal.h"
+#include "render/tbox_render_internal.h"
 
 double tbox_context_style_line_height(const tbox_style *style, const tbox_font_face *face) {
     double natural = tbox_font_face_line_height(face);
@@ -19,11 +20,7 @@ const tbox_layout_box *tbox_context_find_box(const tbox_layout_box *box, const t
 }
 
 tbox_rect tbox_context_rect_intersection(tbox_rect a, tbox_rect b) {
-    double x0 = a.x > b.x ? a.x : b.x;
-    double y0 = a.y > b.y ? a.y : b.y;
-    double x1 = a.x + a.width < b.x + b.width ? a.x + a.width : b.x + b.width;
-    double y1 = a.y + a.height < b.y + b.height ? a.y + a.height : b.y + b.height;
-    return (tbox_rect){x0, y0, x1 > x0 ? x1 - x0 : 0.0, y1 > y0 ? y1 - y0 : 0.0};
+    return tbox_render_clip_intersection(a, b);
 }
 
 void tbox_context_push_fill(tbox_vector *items, tbox_rect rect, tbox_css_rgba color,

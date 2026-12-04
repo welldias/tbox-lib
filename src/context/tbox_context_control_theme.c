@@ -1,4 +1,5 @@
 #include "tbox_context_internal.h"
+#include "render/tbox_render_internal.h"
 
 /* This stylesheet is intentionally separate from the document cascade.
  * The geometry functions retain structural offsets, while every visible
@@ -183,8 +184,8 @@ void tbox_context_paint_part(tbox_vector *items, tbox_rect rect, const tbox_styl
 bool tbox_context_ancestor_clip(const tbox_layout_box *box, tbox_rect *clip) {
     bool has_clip = false;
     for (const tbox_layout_box *ancestor = box->parent; ancestor != NULL; ancestor = ancestor->parent) {
-        if (ancestor->style == NULL || ancestor->style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE) continue;
-        *clip = has_clip ? tbox_context_rect_intersection(*clip, ancestor->padding_box) : ancestor->padding_box;
+        if (ancestor->style == NULL || (ancestor->style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE && ancestor->style->overflow_x == TBOX_STYLE_OVERFLOW_Y_VISIBLE)) continue;
+        *clip = has_clip ? tbox_context_rect_intersection(*clip, tbox_render_overflow_clip(ancestor)) : tbox_render_overflow_clip(ancestor);
         has_clip = true;
     }
     return has_clip;

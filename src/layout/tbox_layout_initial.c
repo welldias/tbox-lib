@@ -2,26 +2,19 @@
 #include "tbox_layout_internal.h"
 #include <math.h>
 
-/* Select punctuation followed by one typographic letter, keeping combining
- * marks with its base. Language-specific digraphs and emoji ZWJ sequences
- * still follow the rest of tbox's codepoint model. */
+/* Select punctuation followed by one extended grapheme. Language-specific
+ * typographic units spanning multiple graphemes need tailoring. */
 static size_t tbox_layout_initial_end(tbox_string_view text, bool *has_letter) {
     *has_letter = false;
     size_t at   = 0;
     uint32_t cp;
     while (at < text.size) {
-        size_t next = tbox_utf8_decode(text.data, text.size, at, &cp);
-        at          = next;
+        tbox_utf8_decode(text.data, text.size, at, &cp);
+        at = tbox_grapheme_next(text.data, text.size, at);
         if (!tbox_unicode_is_punctuation(cp)) {
             *has_letter = true;
             break;
         }
-    }
-    while (at < text.size) {
-        size_t next = tbox_utf8_decode(text.data, text.size, at, &cp);
-        if (!tbox_unicode_is_combining_mark(cp))
-            break;
-        at = next;
     }
     return at;
 }
@@ -105,11 +98,13 @@ static tbox_layout_box *tbox_layout_initial_box(tbox_arena *arena, const tbox_ht
 void tbox_layout_prepare_initial(tbox_arena *arena, const tbox_html_node *node, const tbox_style *style, tbox_font_face_cache *fonts, double width, tbox_vector *words) {
     size_t first            = 0;
     const tbox_layout_word *items = (const tbox_layout_word *)words->data;
-    while (first < words->length && items[first].floating != NULL)
+    while (first < words->length && (items[first].floating != NULL || items[first].positioned))
         first++;
     if (first == words->length || items[first].hard_break || items[first].image != NULL || items[first].atomic != NULL || items[first].text.size == 0)
         return;
     tbox_layout_word source          = items[first];
+    bool initial_no_space = source.no_space_before;
+    double initial_space = source.space_width;
     const tbox_style *pseudo         = style->first_letter;
     const tbox_style *explicit_style = source.initial_style;
     bool explicit_inline             = explicit_style != NULL;
@@ -159,7 +154,23 @@ void tbox_layout_prepare_initial(tbox_arena *arena, const tbox_html_node *node, 
             end++;
         }
         text     = tbox_string_builder_finish(&builder);
+        source = items[end - 1];
         selected = source.text.size;
+    }
+    if (source.grapheme_boundaries != NULL && !source.grapheme_boundaries[selected]) {
+        tbox_string_builder builder;
+        tbox_string_builder_init(&builder, arena, text.size + 8);
+        tbox_string_builder_append_view(&builder, text);
+        bool continuation = true;
+        while (end < words->length && continuation) {
+            tbox_layout_word candidate = items[end++];
+            if (candidate.positioned || candidate.floating != NULL || candidate.text.size == 0) continue;
+            source = candidate;
+            selected = tbox_layout_word_next_grapheme(&source, 0);
+            tbox_string_builder_append_view(&builder, tbox_string_view_make(source.text.data, selected));
+            continuation = source.grapheme_boundaries != NULL && !source.grapheme_boundaries[selected];
+        }
+        text = tbox_string_builder_finish(&builder);
     }
     tbox_layout_box *box = tbox_layout_initial_box(arena, explicit_inline && pseudo == NULL ? source.initial_node : node, !explicit_inline || pseudo != NULL, text, letter, style, fonts, width);
     if (box == NULL)
@@ -168,11 +179,14 @@ void tbox_layout_prepare_initial(tbox_arena *arena, const tbox_html_node *node, 
     tbox_vector_init(&expanded, words->arena, sizeof(tbox_layout_word), words->length + 1);
     for (size_t i = 0; i < first; i++)
         *(tbox_layout_word *)tbox_vector_push(&expanded) = items[i];
+    for (size_t i = first; i < end; i++)
+        if (items[i].positioned || items[i].floating != NULL || items[i].text.size == 0)
+            *(tbox_layout_word *)tbox_vector_push(&expanded) = items[i];
     tbox_layout_word *word = tbox_layout_new_word(&expanded);
     word->face             = source.face;
     word->style            = style;
-    word->no_space_before  = source.no_space_before;
-    word->space_width      = source.space_width;
+    word->no_space_before  = initial_no_space;
+    word->space_width      = initial_space;
     if (letter->float_side != TBOX_STYLE_FLOAT_NONE) {
         word->floating = box;
     } else {
@@ -184,6 +198,7 @@ void tbox_layout_prepare_initial(tbox_arena *arena, const tbox_html_node *node, 
     if (selected < source.text.size) {
         source.text.data += selected;
         source.text.size -= selected;
+        if (source.grapheme_boundaries != NULL) source.grapheme_boundaries += selected;
         source.width                                     = tbox_font_measure_text_spaced(source.face, source.text, source.style->letter_spacing);
         source.space_width                               = 0.0;
         source.no_space_before                           = true;

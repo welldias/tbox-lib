@@ -1,21 +1,28 @@
 #include "tbox_layout_internal.h"
 #include <string.h>
 #include <stdio.h>
+#include <math.h>
 
-/* The extended table path keeps a small, explicit cell grid. The direct-row path in tbox_layout_table.c remains in use for plain tables. */
+/* All tables share one cell grid and column-sizing algorithm. */
 #define TBOX_TABLE_MAX_COLUMNS 1000
 typedef struct tbox_table_row {
     const tbox_html_node *node, *group;
     size_t group_id;
     tbox_layout_box *box;
-    double height, y;
+    double height, y, baseline, below_baseline;
 } tbox_table_row;
 
 typedef struct tbox_table_cell {
     const tbox_html_node *node;
     tbox_layout_box *box;
     size_t row, column, rows, columns;
+    double baseline, intrinsic_height, intrinsic_content_height;
 } tbox_table_cell;
+
+typedef struct tbox_table_caption {
+    const tbox_html_node *node;
+    tbox_layout_box *box;
+} tbox_table_caption;
 
 typedef struct tbox_table_column {
     const tbox_html_node *node, *group;
@@ -24,16 +31,67 @@ typedef struct tbox_table_column {
     double min_width, max_width, fixed, percent, width, x;
 } tbox_table_column;
 
-static bool tbox_layout_table_section(const tbox_html_node *node) {
-    return tbox_layout_tag(node, "thead") || tbox_layout_tag(node, "tbody") ||
-        tbox_layout_tag(node, "tfoot");
+static bool tbox_layout_table_section(const tbox_html_node *node, const tbox_style_table *styles) {
+    tbox_style_display role = tbox_layout_table_role(node, tbox_layout_style_or_default(styles, node));
+    return role == TBOX_STYLE_DISPLAY_TABLE_ROW_GROUP || role == TBOX_STYLE_DISPLAY_TABLE_HEADER_GROUP || role == TBOX_STYLE_DISPLAY_TABLE_FOOTER_GROUP;
 }
 
-bool tbox_layout_table_cell_node(const tbox_html_node *node) {
-    return tbox_layout_tag(node, "td") || tbox_layout_tag(node, "th");
+static bool tbox_layout_table_baseline_aligned(const tbox_style *style) {
+    return style->vertical_align != TBOX_STYLE_VERTICAL_ALIGN_TOP &&
+        style->vertical_align != TBOX_STYLE_VERTICAL_ALIGN_MIDDLE &&
+        style->vertical_align != TBOX_STYLE_VERTICAL_ALIGN_BOTTOM;
+}
+
+static void tbox_layout_table_find_baseline(const tbox_layout_box *box, double *first_y, double *baseline) {
+    for (size_t i = 0; i < box->text_run_count; i++) {
+        const tbox_layout_text_run *run = &box->text_runs[i];
+        if (run->line_height <= 0.0 || run->line_y >= *first_y || (run->font == NULL && run->image == NULL)) continue;
+        *first_y = run->line_y;
+        *baseline = run->rect.y + (run->image != NULL ? run->rect.height : tbox_font_face_ascent(run->font));
+    }
+    for (const tbox_layout_box *child = box->first_child; child != NULL; child = child->next_sibling) {
+        if (child->style != NULL && (child->style->position == TBOX_STYLE_POSITION_ABSOLUTE ||
+            child->style->position == TBOX_STYLE_POSITION_FIXED || child->style->float_side != TBOX_STYLE_FLOAT_NONE)) continue;
+        tbox_layout_table_find_baseline(child, first_y, baseline);
+    }
+}
+
+/* Search only the table's row/group layer, never nested cell contents. */
+bool tbox_layout_table_first_baseline(const tbox_layout_box *box, double *baseline) {
+    for (const tbox_layout_box *child = box->first_child; child != NULL; child = child->next_sibling) {
+        tbox_style_display role = tbox_layout_table_role(child->node, child->style);
+        if (role == TBOX_STYLE_DISPLAY_TABLE_ROW) {
+            bool aligned = false;
+            double best = child->content_box.y;
+            for (const tbox_layout_box *cell = child->first_child; cell != NULL; cell = cell->next_sibling) {
+                if (!tbox_layout_table_baseline_aligned(cell->style)) continue;
+                double first_y = INFINITY, at = cell->content_box.y;
+                for (const tbox_layout_box *content = cell->first_child; content != NULL; content = content->next_sibling) {
+                    if (content->style != NULL && (content->style->position == TBOX_STYLE_POSITION_ABSOLUTE ||
+                        content->style->position == TBOX_STYLE_POSITION_FIXED || content->style->float_side != TBOX_STYLE_FLOAT_NONE)) continue;
+                    double bottom = content->margin_box.y + content->margin_box.height;
+                    if (bottom > at) at = bottom;
+                }
+                tbox_layout_table_find_baseline(cell, &first_y, &at);
+                if (at > best) best = at;
+                aligned = true;
+            }
+            if (!aligned)
+                for (const tbox_layout_box *cell = child->first_child; cell != NULL; cell = cell->next_sibling) {
+                    double bottom = cell->content_box.y + cell->content_box.height;
+                    if (bottom > best) best = bottom;
+                }
+            *baseline = best;
+            return true;
+        }
+        if ((role == TBOX_STYLE_DISPLAY_TABLE_ROW_GROUP || role == TBOX_STYLE_DISPLAY_TABLE_HEADER_GROUP || role == TBOX_STYLE_DISPLAY_TABLE_FOOTER_GROUP) &&
+            tbox_layout_table_first_baseline(child, baseline)) return true;
+    }
+    return false;
 }
 
 static size_t tbox_layout_table_span(const tbox_html_node *node, const char *name, bool zero_valid) {
+    if (!tbox_layout_tag(node, "td") && !tbox_layout_tag(node, "th") && !tbox_layout_tag(node, "col") && !tbox_layout_tag(node, "colgroup")) return 1;
     const tbox_html_attribute *attribute = tbox_html_node_get_attribute(node, tbox_string_view_from_cstr(name));
     if (attribute == NULL || attribute->value.size == 0) return 1;
     size_t value = 0;
@@ -76,27 +134,6 @@ void tbox_layout_table_shift_y(tbox_layout_box *box, double amount) {
     tbox_layout_translate(box, 0.0, amount);
 }
 
-bool tbox_layout_table_extended(const tbox_html_node *table, const tbox_style_table *styles) {
-    const tbox_style *style = tbox_layout_style_or_default(styles, table);
-    if (style->border_collapse || style->border_spacing_x > 0.0 || style->border_spacing_y > 0.0 ||
-        style->table_layout_fixed || style->empty_cells_hide) return true;
-    for (const tbox_html_node *child = table->first_child; child != NULL; child = child->next_sibling) {
-        if (tbox_layout_table_section(child) || tbox_layout_tag(child, "caption") ||
-            tbox_layout_tag(child, "col") || tbox_layout_tag(child, "colgroup")) return true;
-        if (!tbox_layout_tag(child, "tr")) continue;
-        if (tbox_layout_style_or_default(styles, child)->display == TBOX_STYLE_DISPLAY_NONE ||
-            tbox_layout_style_or_default(styles, child)->visibility_collapse) return true;
-        for (const tbox_html_node *cell = child->first_child; cell != NULL; cell = cell->next_sibling)
-            if (tbox_layout_table_cell_node(cell) &&
-                (tbox_layout_style_or_default(styles, cell)->empty_cells_hide ||
-                (tbox_html_node_get_attribute(cell, tbox_string_view_make("colspan", 7)) != NULL ||
-                 tbox_html_node_get_attribute(cell, tbox_string_view_make("rowspan", 7)) != NULL ||
-                 tbox_layout_style_or_default(styles, cell)->display == TBOX_STYLE_DISPLAY_NONE ||
-                 tbox_layout_style_or_default(styles, cell)->width.kind != TBOX_STYLE_LENGTH_AUTO))) return true;
-    }
-    return false;
-}
-
 /* Collapsed borders: the widest `side` (0 top, 1 right, 2 bottom, 3 left)
  * among the boxes meeting at an edge wins; later calls win ties. */
 static void tbox_layout_table_choose_border(const tbox_style *style, size_t side, double *width, tbox_css_rgba *color) {
@@ -107,55 +144,51 @@ static void tbox_layout_table_choose_border(const tbox_style *style, size_t side
     }
 }
 
-double tbox_layout_table_longest_word(const tbox_font_face *face, tbox_string_view text, double letter_spacing) {
-    double longest = 0.0;
-    for (size_t start = 0; start < text.size;) {
-        while (start < text.size && (text.data[start] == ' ' || text.data[start] == '\t' ||
-            text.data[start] == '\n' || text.data[start] == '\r')) start++;
-        size_t end = start;
-        while (end < text.size && text.data[end] != ' ' && text.data[end] != '\t' &&
-            text.data[end] != '\n' && text.data[end] != '\r') end++;
-        if (end > start) {
-            double width = tbox_font_measure_text_spaced(face, tbox_string_view_make(text.data + start, end - start), letter_spacing);
-            if (width > longest) longest = width;
-        }
-        start = end;
-    }
-    return longest;
-}
-
 /* The grid (rows, cells, columns) and the collapsed edges being found live
  * in `scratch`; boxes and the edges the table keeps go in `arena`. */
 static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch, const tbox_html_node *table,
     const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images,
-    double x, double y, double *table_width, tbox_layout_box *table_box,
+    double x, double y, double *table_width, tbox_layout_table_geometry *geometry, tbox_layout_box *table_box,
     tbox_layout_positioned_context positioned_context) {
     const tbox_style *table_style = table_box->style;
+    bool rtl = table_style->direction_rtl;
+    double minimum_width = geometry->minimum_width, minimum_height = geometry->minimum_height;
+    double edges_x = geometry->edges[1] + geometry->edges[3];
+    double edges_y = geometry->edges[0] + geometry->edges[2];
     bool collapse = table_style->border_collapse;
     double sx = collapse ? 0.0 : table_style->border_spacing_x;
     double sy = collapse ? 0.0 : table_style->border_spacing_y;
-    tbox_vector rows, cells, collapsed;
+    tbox_vector rows, cells, collapsed, captions;
     tbox_vector_init(&rows, scratch, sizeof(tbox_table_row), 0);
     tbox_vector_init(&cells, scratch, sizeof(tbox_table_cell), 0);
     tbox_vector_init(&collapsed, scratch, sizeof(const tbox_html_node *), 0);
+    tbox_vector_init(&captions, scratch, sizeof(tbox_table_caption), 0);
     tbox_table_column *columns = tbox_arena_alloc_zero(scratch,
         sizeof(*columns) * TBOX_TABLE_MAX_COLUMNS);
     if (columns == NULL) return 0.0;
     size_t declared = 0, group_id = 0;
-    const tbox_html_node *caption = NULL;
+    const tbox_html_node *header = NULL, *footer = NULL;
+    for (const tbox_html_node *child = table->first_child; child != NULL; child = child->next_sibling) {
+        if (tbox_layout_style_or_default(styles, child)->display == TBOX_STYLE_DISPLAY_NONE) continue;
+        if (header == NULL && (tbox_layout_table_role(child, tbox_layout_style_or_default(styles, child)) == TBOX_STYLE_DISPLAY_TABLE_HEADER_GROUP)) header = child;
+        if (footer == NULL && (tbox_layout_table_role(child, tbox_layout_style_or_default(styles, child)) == TBOX_STYLE_DISPLAY_TABLE_FOOTER_GROUP)) footer = child;
+    }
+    for (int pass = 0; pass < 3; pass++)
     for (const tbox_html_node *child = table->first_child; child != NULL; child = child->next_sibling) {
         if (child->type != TBOX_HTML_NODE_ELEMENT) continue;
         if (tbox_layout_style_or_default(styles, child)->display == TBOX_STYLE_DISPLAY_NONE) continue;
-        if (tbox_layout_tag(child, "caption")) {
-            if (caption == NULL) caption = child;
-        } else if (tbox_layout_tag(child, "col") && declared < TBOX_TABLE_MAX_COLUMNS) {
+        int section_order = child == header ? 0 : child == footer ? 2 : 1;
+        if (section_order != pass) continue;
+        if ((tbox_layout_table_role(child, tbox_layout_style_or_default(styles, child)) == TBOX_STYLE_DISPLAY_TABLE_CAPTION)) {
+            *(tbox_table_caption *)tbox_vector_push(&captions) = (tbox_table_caption){.node = child};
+        } else if ((tbox_layout_table_role(child, tbox_layout_style_or_default(styles, child)) == TBOX_STYLE_DISPLAY_TABLE_COLUMN) && declared < TBOX_TABLE_MAX_COLUMNS) {
             size_t span = tbox_layout_table_span(child, "span", false);
             for (size_t i = 0; i < span && declared < TBOX_TABLE_MAX_COLUMNS; i++)
                 columns[declared++] = (tbox_table_column){.node = child};
-        } else if (tbox_layout_tag(child, "colgroup")) {
+        } else if ((tbox_layout_table_role(child, tbox_layout_style_or_default(styles, child)) == TBOX_STYLE_DISPLAY_TABLE_COLUMN_GROUP)) {
             size_t before = declared;
             for (const tbox_html_node *col = child->first_child; col != NULL; col = col->next_sibling) {
-                if (!tbox_layout_tag(col, "col") ||
+                if (!(tbox_layout_table_role(col, tbox_layout_style_or_default(styles, col)) == TBOX_STYLE_DISPLAY_TABLE_COLUMN) ||
                     tbox_layout_style_or_default(styles, col)->display == TBOX_STYLE_DISPLAY_NONE) continue;
                 size_t span = tbox_layout_table_span(col, "span", false);
                 for (size_t i = 0; i < span && declared < TBOX_TABLE_MAX_COLUMNS; i++)
@@ -166,7 +199,7 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
                 for (size_t i = 0; i < span && declared < TBOX_TABLE_MAX_COLUMNS; i++)
                     columns[declared++] = (tbox_table_column){.group = child};
             }
-        } else if (tbox_layout_tag(child, "tr")) {
+        } else if ((tbox_layout_table_role(child, tbox_layout_style_or_default(styles, child)) == TBOX_STYLE_DISPLAY_TABLE_ROW)) {
             /* visibility: collapse removes the row from the grid; its
              * cells still size the columns. */
             if (!tbox_layout_style_or_default(styles, child)->visibility_collapse)
@@ -174,10 +207,10 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
                     (tbox_table_row){.node = child, .group_id = group_id};
             else
                 *(const tbox_html_node **)tbox_vector_push(&collapsed) = child;
-        } else if (tbox_layout_table_section(child)) {
+        } else if (tbox_layout_table_section(child, styles)) {
             group_id++;
             for (const tbox_html_node *row = child->first_child; row != NULL; row = row->next_sibling) {
-                if (!tbox_layout_tag(row, "tr") ||
+                if (!(tbox_layout_table_role(row, tbox_layout_style_or_default(styles, row)) == TBOX_STYLE_DISPLAY_TABLE_ROW) ||
                     tbox_layout_style_or_default(styles, row)->display == TBOX_STYLE_DISPLAY_NONE) continue;
                 if (!tbox_layout_style_or_default(styles, row)->visibility_collapse)
                     *(tbox_table_row *)tbox_vector_push(&rows) =
@@ -202,7 +235,7 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
             ((tbox_table_row *)tbox_vector_at(&rows, group_end))->group_id == row->group_id) group_end++;
         size_t cursor = 0;
         for (const tbox_html_node *cell = row->node->first_child; cell != NULL; cell = cell->next_sibling) {
-            if (!tbox_layout_table_cell_node(cell) ||
+            if (!tbox_layout_table_cell(cell, tbox_layout_style_or_default(styles, cell)) ||
                 tbox_layout_style_or_default(styles, cell)->display == TBOX_STYLE_DISPLAY_NONE) continue;
             size_t span = tbox_layout_table_span(cell, "colspan", false);
             while (cursor < TBOX_TABLE_MAX_COLUMNS) {
@@ -255,7 +288,7 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
     for (size_t r = 0; r < collapsed.length; r++) {
         size_t cursor = 0;
         for (const tbox_html_node *cell = (*(const tbox_html_node **)tbox_vector_at(&collapsed, r))->first_child; cell != NULL; cell = cell->next_sibling) {
-            if (!tbox_layout_table_cell_node(cell) || tbox_layout_style_or_default(styles, cell)->display == TBOX_STYLE_DISPLAY_NONE) continue;
+            if (!tbox_layout_table_cell(cell, tbox_layout_style_or_default(styles, cell)) || tbox_layout_style_or_default(styles, cell)->display == TBOX_STYLE_DISPLAY_NONE) continue;
             size_t span = tbox_layout_table_span(cell, "colspan", false);
             if (cursor + span > column_count) break;
             *(tbox_table_cell *)tbox_vector_push(&measured) = (tbox_table_cell){.node = cell, .row = SIZE_MAX, .column = cursor, .rows = 1, .columns = span};
@@ -286,9 +319,15 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
             double minimum = content.min + edges, maximum = content.max + edges;
             double css_width = style->width.kind == TBOX_STYLE_LENGTH_PERCENT ? 0.0 : tbox_layout_table_css_width(style, *table_width);
             double css_outer = css_width > 0.0 ? css_width + (style->box_sizing == TBOX_STYLE_BOX_SIZING_BORDER_BOX ? 0.0 : edges) : 0.0;
-            if (css_outer > minimum) minimum = css_outer;
+            double css_min = style->min_width.kind == TBOX_STYLE_LENGTH_PX ? style->min_width.value +
+                (style->box_sizing == TBOX_STYLE_BOX_SIZING_BORDER_BOX ? 0.0 : edges) : 0.0;
+            if (css_min > minimum) minimum = css_min;
+            bool nowrap_minimum = (tbox_layout_tag(cell->node, "td") || tbox_layout_tag(cell->node, "th")) && style->width.kind == TBOX_STYLE_LENGTH_PX && style->width.value > 0.0 &&
+                tbox_html_document_compat_mode(cell->node->owner_document) == TBOX_HTML_QUIRKS &&
+                tbox_html_node_get_attribute(cell->node, tbox_string_view_from_cstr("nowrap")) != NULL;
+            if ((fixed || nowrap_minimum) && css_outer > minimum) minimum = css_outer;
             if (style->width.kind == TBOX_STYLE_LENGTH_PX) {
-                maximum = minimum;
+                maximum = css_outer > minimum ? css_outer : minimum;
                 if (cell->columns == 1 && css_outer > columns[cell->column].fixed)
                     columns[cell->column].fixed = css_outer;
             } else if (style->width.kind == TBOX_STYLE_LENGTH_PERCENT && cell->columns == 1 &&
@@ -310,9 +349,9 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
     double minimum_total = sx * (column_count + 1), maximum_total = minimum_total, percent_total = 0.0;
     for (size_t c = 0; c < column_count; c++) {
         tbox_table_column *col = &columns[c];
-        if (col->fixed > col->min_width) col->min_width = col->fixed;
+        if (fixed && col->fixed > col->min_width) col->min_width = col->fixed;
         if (col->max_width < col->min_width) col->max_width = col->min_width;
-        if (col->fixed > 0.0) col->max_width = col->min_width;
+        if (col->fixed > 0.0) col->max_width = col->fixed > col->min_width ? col->fixed : col->min_width;
         minimum_total += col->min_width;
         maximum_total += col->max_width;
         percent_total += col->percent;
@@ -338,6 +377,13 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
         }
         if (wanted < *table_width) *table_width = wanted;
     }
+    for (size_t i = 0; i < captions.length; i++) {
+        const tbox_table_caption *caption = tbox_vector_at(&captions, i);
+        tbox_layout_intrinsic intrinsic = tbox_layout_intrinsic_outer(arena, caption->node, styles, fonts, images);
+        double caption_minimum = intrinsic.min - edges_x;
+        if (caption_minimum > minimum_width) minimum_width = caption_minimum;
+    }
+    if (minimum_width > *table_width) *table_width = minimum_width;
     if (minimum_total > *table_width) *table_width = minimum_total;
     double grid_width = *table_width - sx * (column_count + 1);
     double extra = *table_width - minimum_total;
@@ -385,35 +431,46 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
             extra = 0.0;
         }
     }
+    double column_x = rtl ? x + *table_width - sx : x + sx;
     for (size_t c = 0; c < column_count; c++) {
-        columns[c].x = x + sx;
-        if (c > 0) columns[c].x = columns[c - 1].x + columns[c - 1].width + sx;
+        if (rtl) column_x -= columns[c].width;
+        columns[c].x = column_x;
+        column_x += rtl ? -sx : columns[c].width + sx;
     }
-    tbox_layout_box *caption_box = NULL;
-    double caption_height = 0.0;
-    if (caption != NULL) {
+    for (size_t i = 0; i < captions.length; i++) {
+        tbox_table_caption *caption = tbox_vector_at(&captions, i);
+        const tbox_style *style = tbox_layout_style_or_default(styles, caption->node);
+        bool top = style->caption_side == TBOX_STYLE_CAPTION_TOP;
+        double offset = top ? geometry->caption_before : geometry->caption_after;
         tbox_layout_containing_block container = {
-            .x = x, .y = y, .width = *table_width, .height = 0.0, .height_definite = false};
-        caption_box = tbox_layout_build_element(arena, caption, styles, fonts, images,
-            container, y, positioned_context, NULL, 0);
-        caption_height = caption_box->margin_box.height;
+            .x = x - geometry->edges[3], .y = y - geometry->edges[0] + offset,
+            .width = *table_width + edges_x, .height = 0.0, .height_definite = false};
+        caption->box = tbox_layout_build_element(arena, caption->node, styles, fonts, images,
+            container, container.y, positioned_context, NULL, 0);
+        if (top) geometry->caption_before += caption->box->margin_box.height;
+        else geometry->caption_after += caption->box->margin_box.height;
     }
     for (size_t i = 0; i < cells.length; i++) {
         tbox_table_cell *cell = tbox_vector_at(&cells, i);
         double width = sx * (cell->columns - 1);
         for (size_t c = cell->column; c < cell->column + cell->columns; c++) width += columns[c].width;
         tbox_layout_containing_block container = {
-            .x = columns[cell->column].x, .y = 0.0, .width = width,
+            .x = columns[cell->column + (rtl ? cell->columns - 1 : 0)].x, .y = 0.0, .width = width,
             .height = 0.0, .height_definite = false};
         /* The non-null marker asks build_element to fit the cell into the grid
          * even when CSS width supplied its earlier column constraint. */
         tbox_layout_positioned_context cell_context = positioned_context;
         cell_context.premeasured                    = premeasured != NULL && premeasured[i].node != NULL ? &premeasured[i] : NULL;
+        tbox_layout_cell_measure measure = {.node = cell->node};
+        cell_context.cell_measure = &measure;
         cell->box = tbox_layout_build_element(arena, cell->node, styles, fonts, images,
             container, 0.0, cell_context, &width, 0);
+        cell->intrinsic_content_height = measure.content_height;
+        cell->intrinsic_height = measure.content_height + cell->box->border_box.height - cell->box->content_box.height;
         if (cell->rows == 1) {
             tbox_table_row *row = tbox_vector_at(&rows, cell->row);
             if (cell->box->margin_box.height > row->height) row->height = cell->box->margin_box.height;
+            if (cell->intrinsic_height > row->height) row->height = cell->intrinsic_height;
         }
         if (collapse) cell->box->table_suppress_border = true;
         /* empty-cells: hide (separated borders only): a cell with no
@@ -431,6 +488,18 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
             cell->box->empty_cell_hidden = empty;
         }
     }
+    for (size_t i = 0; i < cells.length; i++) {
+        tbox_table_cell *cell = tbox_vector_at(&cells, i);
+        if (!tbox_layout_table_baseline_aligned(cell->box->style)) continue;
+        double first_y = INFINITY;
+        double baseline = cell->box->content_box.y + cell->intrinsic_content_height;
+        tbox_layout_table_find_baseline(cell->box, &first_y, &baseline);
+        cell->baseline = baseline - cell->box->border_box.y;
+        tbox_table_row *row = tbox_vector_at(&rows, cell->row);
+        if (cell->baseline > row->baseline) row->baseline = cell->baseline;
+        double below = cell->intrinsic_height - cell->baseline;
+        if (cell->rows == 1 && below > row->below_baseline) row->below_baseline = below;
+    }
     /* A row's px `height` is its minimum height (CSS 2.1 §17.5.3), also
      * for a row without cells. */
     for (size_t r = 0; r < rows.length; r++) {
@@ -438,6 +507,8 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
         const tbox_style *row_style = tbox_layout_style_or_default(styles, row->node);
         if (row_style->height.kind == TBOX_STYLE_LENGTH_PX && row_style->height.value > row->height)
             row->height = row_style->height.value;
+        if (row->baseline + row->below_baseline > row->height)
+            row->height = row->baseline + row->below_baseline;
     }
     for (size_t i = 0; i < cells.length; i++) {
         tbox_table_cell *cell = tbox_vector_at(&cells, i);
@@ -445,14 +516,28 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
         double available = sy * (cell->rows - 1);
         for (size_t r = cell->row; r < cell->row + cell->rows; r++)
             available += ((tbox_table_row *)tbox_vector_at(&rows, r))->height;
-        if (cell->box->margin_box.height > available) {
-            double increment = (cell->box->margin_box.height - available) / cell->rows;
+        const tbox_table_row *first = tbox_vector_at(&rows, cell->row);
+        double required = cell->intrinsic_height;
+        if (tbox_layout_table_baseline_aligned(cell->box->style)) required += first->baseline - cell->baseline;
+        if (cell->box->margin_box.height > required) required = cell->box->margin_box.height;
+        if (required > available) {
+            double increment = (required - available) / cell->rows;
             for (size_t r = cell->row; r < cell->row + cell->rows; r++)
                 ((tbox_table_row *)tbox_vector_at(&rows, r))->height += increment;
         }
     }
-    double grid_top = y + (caption_box != NULL && caption_box->style->caption_side == TBOX_STYLE_CAPTION_TOP ?
-        caption_height : 0.0);
+    double rows_height = 0.0;
+    for (size_t r = 0; r < rows.length; r++)
+        rows_height += ((tbox_table_row *)tbox_vector_at(&rows, r))->height;
+    double spacing_height = sy * (rows.length + 1);
+    double excess = minimum_height - rows_height - spacing_height;
+    if (excess > 0.0 && rows.length > 0) {
+        for (size_t r = 0; r < rows.length; r++) {
+            tbox_table_row *row = tbox_vector_at(&rows, r);
+            row->height += excess * (rows_height > 0.0 ? row->height / rows_height : 1.0 / rows.length);
+        }
+    }
+    double grid_top = y + geometry->caption_before;
     double cursor_y = grid_top + sy;
     for (size_t r = 0; r < rows.length; r++) {
         tbox_table_row *row = tbox_vector_at(&rows, r);
@@ -462,7 +547,7 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
         if (collapse) row->box->table_suppress_border = true;
         cursor_y += row->height + sy;
     }
-    double grid_height = rows.length > 0 ? cursor_y - grid_top : 0.0;
+    double grid_height = rows.length > 0 ? cursor_y - grid_top : minimum_height;
     for (size_t i = 0; i < cells.length; i++) {
         tbox_table_cell *cell = tbox_vector_at(&cells, i);
         tbox_table_row *row = tbox_vector_at(&rows, cell->row);
@@ -474,9 +559,12 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
         tbox_layout_table_shift_y(cell->box, row->y);
         const tbox_style *style = cell->box->style;
         double align = style->vertical_align == TBOX_STYLE_VERTICAL_ALIGN_BOTTOM ? growth :
-            style->vertical_align == TBOX_STYLE_VERTICAL_ALIGN_MIDDLE ? growth / 2.0 : 0.0;
-        for (size_t run = 0; run < cell->box->text_run_count; run++)
+            style->vertical_align == TBOX_STYLE_VERTICAL_ALIGN_MIDDLE ? growth / 2.0 :
+            tbox_layout_table_baseline_aligned(style) ? row->baseline - cell->baseline : 0.0;
+        for (size_t run = 0; run < cell->box->text_run_count; run++) {
             cell->box->text_runs[run].rect.y += align;
+            if (cell->box->text_runs[run].line_height > 0) cell->box->text_runs[run].line_y += align;
+        }
         for (tbox_layout_box *child = cell->box->first_child; child != NULL; child = child->next_sibling)
             tbox_layout_table_shift_y(child, align);
         cell->box->margin_box.height += growth;
@@ -493,9 +581,10 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
         while (group != NULL && end < column_count && columns[end].group == group) end++;
         tbox_layout_box *parent = table_box;
         if (group != NULL) {
-            double width = columns[end - 1].x + columns[end - 1].width - columns[c].x;
+            size_t left = rtl ? end - 1 : c, right = rtl ? c : end - 1;
+            double width = columns[right].x + columns[right].width - columns[left].x;
             tbox_layout_box *group_box = tbox_layout_table_box(arena, group, styles,
-                (tbox_rect){columns[c].x, grid_top, width, grid_height});
+                (tbox_rect){columns[left].x, grid_top, width, grid_height});
             group_box->table_suppress_border = true;
             tbox_layout_table_append(table_box, group_box);
             parent = group_box;
@@ -509,8 +598,11 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
         }
         c = end;
     }
-    if (caption_box != NULL && caption_box->style->caption_side == TBOX_STYLE_CAPTION_TOP)
-        tbox_layout_table_append(table_box, caption_box);
+    for (size_t i = 0; i < captions.length; i++) {
+        const tbox_table_caption *caption = tbox_vector_at(&captions, i);
+        if (caption->box->style->caption_side == TBOX_STYLE_CAPTION_TOP)
+            tbox_layout_table_append(table_box, caption->box);
+    }
     tbox_layout_box *group_box = NULL;
     const tbox_html_node *last_group = NULL;
     for (size_t r = 0; r < rows.length; r++) {
@@ -530,9 +622,11 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
             group_box->padding_box.height = group_box->content_box.height =
             row->y + row->height - group_box->content_box.y;
     }
-    if (caption_box != NULL && caption_box->style->caption_side == TBOX_STYLE_CAPTION_BOTTOM) {
-        tbox_layout_table_shift_y(caption_box, grid_height);
-        tbox_layout_table_append(table_box, caption_box);
+    for (size_t i = 0; i < captions.length; i++) {
+        const tbox_table_caption *caption = tbox_vector_at(&captions, i);
+        if (caption->box->style->caption_side != TBOX_STYLE_CAPTION_BOTTOM) continue;
+        tbox_layout_table_shift_y(caption->box, geometry->caption_before + grid_height + edges_y);
+        tbox_layout_table_append(table_box, caption->box);
     }
     if (collapse && rows.length > 0 && column_count > 0 &&
         rows.length <= SIZE_MAX / (column_count * sizeof(tbox_table_cell *))) {
@@ -550,24 +644,26 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
             for (size_t r = 0; r < rows.length; r++) {
                 const tbox_table_row *row = tbox_vector_at(&rows, r);
                 for (size_t c = 0; c <= column_count; c++) {
-                    const tbox_table_cell *left = c > 0 ? grid[r * column_count + c - 1] : NULL;
-                    const tbox_table_cell *right = c < column_count ? grid[r * column_count + c] : NULL;
+                    const tbox_table_cell *before = c > 0 ? grid[r * column_count + c - 1] : NULL;
+                    const tbox_table_cell *after = c < column_count ? grid[r * column_count + c] : NULL;
+                    const tbox_table_cell *left = rtl ? after : before, *right = rtl ? before : after;
                     if (left != NULL && left == right) continue;
                     double width = 0.0;
                     tbox_css_rgba color = {0, 0, 0, 255};
                     if (c == 0 || c == column_count) {
-                        size_t side = c == 0 ? 3 : 1;
+                        size_t side = rtl ? (c == 0 ? 1 : 3) : (c == 0 ? 3 : 1);
                         tbox_layout_table_choose_border(table_style, side, &width, &color);
                         if (row->group != NULL)
                             tbox_layout_table_choose_border(tbox_layout_style_or_default(styles, row->group),
                                 side, &width, &color);
                         tbox_layout_table_choose_border(row->box->style, side, &width, &color);
                     }
+                    if (!rtl && right != NULL) tbox_layout_table_choose_border(right->box->style, 3, &width, &color);
                     if (left != NULL) tbox_layout_table_choose_border(left->box->style, 1, &width, &color);
-                    if (right != NULL) tbox_layout_table_choose_border(right->box->style, 3, &width, &color);
+                    if (rtl && right != NULL) tbox_layout_table_choose_border(right->box->style, 3, &width, &color);
                     if (width <= 0.0) continue;
                     double boundary = c == column_count ?
-                        columns[c - 1].x + columns[c - 1].width : columns[c].x;
+                        columns[c - 1].x + (rtl ? 0.0 : columns[c - 1].width) : columns[c].x + (rtl ? columns[c].width : 0.0);
                     *(tbox_table_edge *)tbox_vector_push(&edges) = (tbox_table_edge){
                         .rect = {boundary - width / 2.0, row->y, width, row->height}, .color = color};
                 }
@@ -619,17 +715,17 @@ static double tbox_layout_build_table_in(tbox_arena *arena, tbox_arena *scratch,
             table_box->table_edge_count = kept != NULL ? edges.length : 0;
         }
     }
-    return grid_height + caption_height;
+    return grid_height;
 }
 
 double tbox_layout_build_table_extended(tbox_arena *arena, const tbox_html_node *table,
     const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images,
-    double x, double y, double *table_width, tbox_layout_box *table_box,
+    double x, double y, double *table_width, tbox_layout_table_geometry *geometry, tbox_layout_box *table_box,
     tbox_layout_positioned_context positioned_context) {
     /* One per table, freed on return: a table in a cell opens its own. */
     tbox_arena scratch = tbox_arena_create(0);
     double height = tbox_layout_build_table_in(arena, &scratch, table, styles, fonts, images, x, y,
-        table_width, table_box, positioned_context);
+        table_width, geometry, table_box, positioned_context);
     tbox_arena_destroy(&scratch);
     return height;
 }

@@ -146,8 +146,8 @@ int tbox_test_multicol_run(tbox_font_face_cache *fonts) {
         TBOX_TEST_ASSERT(yellow == 2 && blue == 1);
         tbox_multicol_test_destroy(&test);
     }
-    /* The line box, rather than the glyph rectangle, controls breaks even
-     * with leading, raised inline runs and a column exactly four lines high. */
+    /* The line box controls breaks. Four ordinary 18px lines fit, but the
+     * raised final line includes the block strut and needs a fifth column. */
     {
         const char *html = "<div><p>01<br>02<br>03<br>04<br>05<br>06<br>07<br>08<br>09<br>10<br>11<br>12<br>13<br>14<br>15<br><sup>16</sup></p></div>";
         tbox_multicol_test test = tbox_multicol_test_build(html,
@@ -157,10 +157,10 @@ int tbox_test_multicol_run(tbox_font_face_cache *fonts) {
         size_t columns = 0;
         for (const tbox_layout_box *child = test.box->first_child; child != NULL; child = child->next_sibling) {
             columns++;
-            TBOX_TEST_ASSERT(child->text_run_count == 4);
+            TBOX_TEST_ASSERT(child->text_run_count == (columns <= 3 ? 4 : columns == 4 ? 3 : 1));
             if (child->text_run_count > 0) TBOX_TEST_ASSERT(near(child->text_runs[0].line_y, 0));
         }
-        TBOX_TEST_ASSERT(columns == 4);
+        TBOX_TEST_ASSERT(columns == 5);
         tbox_multicol_test_destroy(&test);
     }
     /* Outside markers share the first line's flow geometry, regardless of

@@ -4,7 +4,306 @@
 > - **Código relacionado:** `include/tbox/layout.h`, `src/layout/` (escrita vertical: `tbox_layout_writing.c`), `include/tbox/render.h`, `src/render/tbox_render.c`, `src/output/tbox_raster.c`
 > - **Veja também:** [HTML e CSS](07-html-e-css.md), [Texto e fontes](09-texto-e-fontes.md), [CSS suportado](referencia/css-suportado.md), [Débito técnico](dev/debito-tecnico.md#layout)
 
+O contexto de unidades usado para tracks de Grid também carrega os eixos
+da raiz para `vi`/`vb`; o frame do próprio elemento continua responsável
+pelos seus lados lógicos. Essa informação acompanha o estilo, sem global.
+
 ## A árvore de caixas
+
+Quebras `break-all`/`line-break:anywhere`, emergência de `overflow-wrap`,
+mínimo intrínseco e reticências preservam grafemas estendidos dentro de
+cada trecho. O mesmo limite inclui a inicial de `::first-letter`.
+A segmentação comum e suas limitações entre elementos estão no
+[capítulo de texto](09-texto-e-fontes.md#grafemas-estendidos).
+
+Um run pode conter glifos de fontes de fallback: `glyph.font` escolhe a
+face de rasterização daquele glifo (NULL usa `run.font`). O cluster continua
+referido aos bytes do texto original; trocar de fonte não separa palavras.
+Medição/caret usam os mesmos avanços, bounds de tinta consultam a face do
+glifo, e damage inclui sua identidade e considera as métricas de fallback
+na margem conservadora dos bounds. O cache de fontes deve viver mais que
+a árvore e a lista de pintura.
+
+### Execução do fluxo fundamental
+
+A etapa 5 eliminou a altura de linhas anônimas que contêm somente espaços
+colapsáveis. Elas não interrompem margens adjacentes. Quebras explícitas,
+espaços preservados, marcadores e controles conservam sua altura; pre vazio
+e EOF depois da última quebra não inventam linha. A execução inclui espaços
+entre caixas atômicas e collapsing; segue por posicionamento, tabelas e rolagem, com
+regressões de geometria e comparação visual antes de avançar cada atividade.
+Um br sozinho entre blocos inicia uma linha anônima; display:none e
+posicionamento fora do fluxo impedem sua contribuição à linha.
+Espaços colapsados entre nós conservam a largura da primeira ocorrência e
+seu estilo de origem, inclusive antes de inline-blocks. A mesma medida
+alimenta quebra de linha, tamanhos intrínsecos e posicionamento dos runs.
+O collapsing usa a maior margem positiva somada à
+menor margem negativa em cada par adjacente; a dupla negativa deixa de
+somar ambos os módulos. Collapsing pai/filho e conjuntos através de blocos
+vazios propagam margens efetivas. O layout de bloco devolve um resultado privado por
+chamada com os extremos positivo/negativo antes e depois da caixa e a
+possibilidade de atravessá-la. Não basta propagar a soma: 20px e -10px ainda
+precisam colapsar corretamente com um terceiro valor. Bordas, padding,
+linhas, clearance, altura definida e limites de BFC encerram os conjuntos.
+Esse resultado vive na pilha, sem alterar tbox_layout_box ou a API pública.
+
+No incremento de posicionamento, um resolvedor por eixo aplica a equação de
+insets, tamanho final e margens. Margens auto dividem o espaço livre; na
+horizontal, excesso com duas auto respeita a direção do containing block.
+A coordenada vertical é finalizada depois do conteúdo, permitindo bottom
+com altura auto. A tradução dessa caixa preserva descendentes fixed ligados
+ao viewport. Containing blocks de altura auto e posição estática são as
+atividades seguintes, ainda separadas desse resolvedor.
+
+Para alturas finais de containing blocks, uma passada antes da pintura
+percorre caixas de cima para baixo. Ela reconstrói os absolutos/fixos que
+dependem do eixo vertical usando a padding box final, e só então visita
+seus descendentes. Isso evita finalizar recursivamente durante a construção
+de cada ancestral. Caixas antigas ficam na arena do frame até o reset.
+Grid/Flex e referenciais verticais conservam seus caminhos próprios
+até a integração nas etapas correspondentes.
+
+Posição estática em fluxo de bloco usa o content box do pai imediato e o
+cursor após o conteúdo anterior, sem ocupar espaço. Em eixos com os dois
+insets auto, aplica essa âncora depois de medir a caixa; a passada de altura
+final preserva a âncora. Dentro de linhas, usa um marcador atômico de tamanho zero por nó fora do
+fluxo: não mede, não cria oportunidade de quebra nem aumenta a linha. A
+montagem visual registra sua âncora e a construção de texto cria a caixa
+real depois, com o contexto posicionado correto. A mesma sequência permite
+acompanhar alinhamento e reordenação bidi sem desenhar o marcador.
+
+O complemento de blocos resolve margens horizontais auto após as restrições
+de largura. Divide a sobra positiva, zera autos quando há excesso e usa a
+direção do pai para resolver overconstraint. Itens de Grid/Flex, floats e
+caixas inline atômicas mantêm seus próprios algoritmos de distribuição.
+No relativo com left e right definidos, a direção do containing block
+escolhe o lado que prevalece; a direção oposta no próprio filho não muda
+essa escolha. O deslocamento continua apenas visual, sem alterar irmãos.
+
+O dimensionamento de absoluto com width auto e ambos os insets horizontais
+auto usa a distância da âncora estática à borda oposta do containing block.
+Um construtor privado compartilha esse shrink-to-fit entre fluxo, linhas e
+finalização. Imagens, textarea e tamanhos determinados por aspect-ratio
+continuam em seus caminhos de dimensionamento próprios.
+
+O layout aplica a contribuição mínima da fonte/line-height do
+bloco à linha (strut). Ascendentes e descendentes são combinados em torno
+da baseline, incluindo deslocamentos de vertical-align. Linhas sem conteúdo
+em fluxo conservam altura zero; uma quebra explícita cria a contribuição.
+
+Tabelas resolvem margens horizontais depois que o algoritmo de colunas
+determina a largura efetiva, incluindo encolhimento auto. O reposicionamento
+move conteúdo, bordas colapsadas e caption juntos. A finalização posicional
+reconstrói os absolutos da subárvore com seus containing blocks reais, para
+que uma referência externa à tabela não acompanhe essa tradução indevidamente.
+Na folha UA, os grupos da tabela usam middle, enquanto linhas/células
+herdam explicitamente esse alinhamento; tr diretamente em table também usa
+middle. Assim overrides do autor no grupo, linha ou célula continuam
+funcionando, inclusive após rollback. A translação do conteúdo conserva
+rect e line_y coerentes. Regras de referência: [HTML Rendering — Tables](https://html.spec.whatwg.org/multipage/rendering.html#tables-2).
+O padrão UA de table é box-sizing: border-box: uma largura declarada inclui
+padding e bordas da tabela. A declaração participa normalmente da cascata,
+portanto content-box do autor e revert são resolvidos pelo Style, antes
+do cálculo das colunas; o layout não impõe esse padrão por fora da cascata.
+
+O dimensionamento usa uma única grade também para tabelas sem spacing,
+seções ou spans. O limite mínimo da própria tabela é resolvido no containing
+block e passado ao algoritmo de colunas; o encolhimento auto respeita esse
+limite depois de medir o conteúdo. Isso evita depender de um recurso visual
+para escolher entre algoritmos de largura distintos. Larguras intrínsecas
+maiores que max-width ainda podem fazer a grade exceder o limite, como no
+modelo de tabelas CSS; distribuição detalhada de spans continua aproximada.
+
+Direction da tabela determina a posição física das colunas: a coluna
+inicial fica à direita em RTL. Ocupação, índices de spans e ordem DOM
+continuam na ordem lógica. Colspan e colgroup calculam seus bounds pelas
+extremidades físicas; arestas colapsadas mapeiam vizinhos/lados da mesma
+forma. Em empate de largura/estilo de células com bordas equivalentes, a
+célula no início da direção da tabela tem prioridade. Referência:
+[CSS 2.2 §17.5/17.6.2](https://www.w3.org/TR/CSS22/tables.html#table-layout).
+
+A altura declarada da tabela é um mínimo da grade, sem incluir caption.
+Após medir células/rowspans, a grade distribui altura excedente em proporção
+às alturas das linhas (igualmente se todas forem zero), antes de posicionar
+células e alinhar seu conteúdo. Bordas/padding/box-sizing e height percentual
+com containing block definido são resolvidos antes dessa distribuição.
+Conteúdo maior conserva sua altura mesmo com height/max-height menores.
+Essa política de distribuição preenche a liberdade deixada pelo
+[CSS 2.2 §17.5.3](https://www.w3.org/TR/CSS22/tables.html#height-layout);
+percentuais de linhas/células ainda pertencem ao complemento de tabelas.
+
+Caption ocupa o wrapper de fluxo, fora da border box da grade. A margin box
+da tabela inclui caption e margens; content/padding/border boxes descrevem
+apenas a grade. Isso permite pintar fundo/bordas e resolver o containing
+block sem incluir a legenda. A grade devolve os espaços de caption acima e
+abaixo em um resultado privado por chamada; não há um nó DOM sintético.
+No fluxo de blocos, o avanço inclui todo o wrapper. Caption usa a largura
+externa final da tabela e seu mínimo intrínseco restringe a largura da grade.
+Integrações de fragmentação e sizing de itens Grid/Flex permanecem nessas
+famílias. Referência: [CSS 2.2 §17.4–17.5](https://www.w3.org/TR/CSS22/tables.html#model).
+
+Todos os captions visíveis participam do wrapper, na ordem de origem de
+cada lado. O primeiro thead visível precede as linhas comuns e o primeiro
+tfoot visível as sucede, independentemente da posição no DOM; grupos
+adicionais conservam sua posição entre os grupos comuns. A preparação só
+reordena registros privados e conserva nós/links do documento.
+
+Células alinhadas por baseline compartilham a referência da primeira linha
+em fluxo, ou a borda inferior do conteúdo quando não há linha. A linha da
+tabela reserva espaço acima/abaixo dessa referência antes de distribuir
+altura; rowspan usa a baseline de sua primeira linha. Conteúdo posicionado
+ou flutuante não fornece baseline. Fontes/padding distintos deixam de ser
+tratados como top. Casos com deslocamentos tipográficos aninhados continuam
+dependentes da representação de linhas da família de texto.
+O construtor devolve a altura intrínseca do conteúdo da célula por um
+resultado privado da chamada. Height CSS restringe a altura mínima da linha,
+sem tornar uma célula vazia um conteúdo alto que empurre a baseline comum.
+Essa separação também preserva conteúdo quando height da célula é zero.
+
+### Papéis CSS de tabela
+
+Display table/inline-table e os papéis table-cell/row, grupos, colunas e
+caption usam a mesma grade das tabelas HTML. A classificação consulta o
+estilo resolvido, sem trocar tags, links ou identidade do DOM. O caminho
+legado sem declaração display conserva a interpretação das tags de tabela
+com display block; defaults UA tipados, overrides explícitos e conversões
+computadas têm prioridade nessa classificação.
+Inline-table entra como caixa atômica com shrink-to-fit e baseline da
+primeira linha, excluindo captions. Os atributos de
+span/nowrap continuam restritos aos elementos HTML correspondentes.
+Hierarquias explícitas e incompletas recebem a mesma grade. Fragmentação
+e os demais limites de tabelas continuam separados; aceitação
+sintática não certifica combinações não verificadas. Referências:
+[CSS 2.2 §17.2](https://www.w3.org/TR/CSS22/tables.html#table-display)
+e [CSS Display 3](https://www.w3.org/TR/css-display-3/#layout-specific-display).
+
+Os wrappers anônimos são preparados antes da construção de caixas, em
+uma árvore privada do frame quando a classificação detectar estrutura
+incompleta. O passe remove filhos irrelevantes de colunas, conserva espaços
+significativos e agrupa sequências em linhas/células/tabelas ausentes.
+Os estilos anônimos herdam do pai e reiniciam propriedades não herdadas;
+não recebem seletores nem atributos HTML. Cópias usam uma tabela de estilo
+indexada e um mapa de identidade locais. Após o layout, cada caixa volta
+ao nó original; caixas sintéticas passam a node=NULL. A restauração ocorre
+antes de expor o resultado ao contexto. Não há links temporários no DOM do
+chamador nem estado global. Referência:
+[CSS 2.2 §17.2.1](https://www.w3.org/TR/CSS22/tables.html#anonymous-boxes).
+
+Blockification é concluída no Style depois da cascata/rollback, antes de
+normalizar tabelas. A posição estática de um absoluto conserva o tipo
+anterior à conversão para escolher a âncora inline ou de bloco, em LTR e
+bidi. Um override block em table/td deixa de ser reclassificado pela tag;
+eventuais filhos de tabela geram seus wrappers próprios.
+
+### Compatibilidade de layout em quirks
+
+Inlines vazios com borda, padding ou margem horizontal entram na sequência
+como contribuições sem texto e sem espaço sintético. Suas extremidades
+ocupam largura; padding/borda vertical isolados não criam linha. Em quirks
+e limited-quirks, um inline sem texto e sem borda/padding horizontal não
+contribui line-height, mesmo que suas margens horizontais ocupem largura.
+Standards conserva o line-height nesse caso. A contribuição pertence ao
+frame e não altera o estilo computado. Bidi preserva o fragmento vazio e
+suas extremidades; medidas min/max-content incluem essas extremidades.
+A propagação de métricas através de todos os ancestrais inline continua
+na família de texto. O Firefox medido conserva a altura quando há margem
+horizontal; a divergência com §3.3 e seus casos WPT está registrada no
+fixture específico. Referência:
+[Quirks §3.3](https://quirks.spec.whatwg.org/#the-line-height-calculation-quirk).
+
+No layout automático, width de célula é uma preferência de coluna, que
+pode encolher até o mínimo do conteúdo; min-width continua sendo mínimo.
+No layout fixo a largura declarada continua dimensionando a coluna. A
+exceção quirks para td/th com atributo nowrap e width de comprimento não
+zero promove essa preferência a mínimo, sem afetar percentuais nem células
+sem o atributo. Col/colgroup preservam seus mínimos próprios.
+Referências: [Quirks §3.9](https://quirks.spec.whatwg.org/#the-table-cell-nowrap-minimum-width-calculation-quirk)
+e [CSS Tables 3, medidas de células](https://drafts.csswg.org/css-tables-3/#computing-cell-measures)
+(rascunho; a distribuição completa de spans permanece parcial).
+
+Na medição min-content de uma célula HTML auto em quirks, imagens img
+inline não introduzem quebras antes/depois de si. A exceção se restringe
+ao contexto inline cujo containing block é a própria célula; um bloco
+descendente faz sua medição normal. BR e WBR explícitos conservam suas
+fronteiras, e o layout final conserva as oportunidades normais de quebra.
+Os registros de palavras carregam a identificação da imagem, sem alterar
+a sequência reutilizada pelo layout. Outros modos, largura não auto e
+outros elementos substituídos ficam fora dessa regra. Imagens sem recurso
+decodificado continuam no caminho parcial de texto alternativo.
+Referência: [Quirks §3.8](https://quirks.spec.whatwg.org/#the-table-cell-width-calculation-quirk).
+
+Uma tabela vazia elegível em quirks tem height usado zero e bordas usadas
+none. Grupos de linhas, caption e colgroup com coluna visível impedem essa
+regra; caixas display:none não contam. Padding e largura conservam seus
+valores e o estilo computado não é reescrito. A decisão é local ao layout,
+com o indicador de supressão de borda já consumido pela pintura. Referência:
+[Quirks §3.10](https://quirks.spec.whatwg.org/#the-collapsing-table-quirk).
+
+Em quirks, height percentual de uma caixa em fluxo pode atravessar ancestrais
+de altura auto até encontrar uma referência definida ou o viewport. A base
+é carregada no contexto privado de layout, separada da altura normal do
+containing block: min/max-height, insets e CSS fora de quirks conservam suas
+regras. Células e captions interrompem essa procura; a escolha UA para
+percentuais em células auto é não resolver a referência circular. Containers
+Flex/Grid de altura indefinida também interrompem a procura. O incremento
+cobre o referencial horizontal; escrita ortogonal continua na família de
+writing-mode. Referência: [Quirks §3.5](https://quirks.spec.whatwg.org/#the-percentage-height-calculation-quirk).
+
+O modo quirks faz height/min-height/max-height de células HTML usarem
+border-box no tamanho usado. A largura e o box-sizing computado permanecem
+os do CSS do autor. No-quirks e limited-quirks conservam o caminho normal.
+O cálculo passa um indicador local ao resolvedor de altura, sem clonar
+estilos por célula nem acrescentar estado global. Referência:
+[Quirks — table cell height](https://quirks.spec.whatwg.org/#the-table-cell-height-box-sizing-quirk).
+No modo quirks ou limited-quirks, linhas de conteúdo inline não criam o
+strut do bloco. Fontes de texto, imagens e caixas atômicas continuam
+contribuindo suas próprias métricas. O indicador é local à quebra de linhas,
+derivado do documento do nó ou do início da sequência anônima, e também
+vale ao testar larguras de text-wrap:balance.
+No quirks horizontal, html auto cresce no mínimo até o viewport descontadas
+suas margens. Body auto em fluxo, sem float, inline-level ou column-span,
+cresce até o conteúdo de html descontadas as próprias margens. A passada
+privada acontece antes de finalizar os absolutos, para que bottom e altura
+percentual usem as padding boxes ampliadas. Referenciais ortogonais ficam
+para o complemento de escrita vertical.
+
+### Fronteiras de quebra no fluxo inline
+
+Trechos unidos sem espaço entre nós não criam uma oportunidade de quebra.
+O algoritmo olha o próximo trecho indivisível antes de decidir a quebra,
+para mover a palavra inteira à próxima linha. Imagens e caixas atômicas
+oferecem oportunidades antes/depois, conservando a ausência de espaço no
+desenho. O cálculo intrínseco usa as mesmas fronteiras. Regras Unicode de
+GL/WJ/ZWJ, grafemas e a seleção por ancestrais em white-space aninhado
+continuam na família de texto. Referência: [CSS Text 3, §5.1](https://drafts.csswg.org/css-text-3/#line-break-details).
+
+Wbr registra uma oportunidade explícita para o próximo trecho sem criar
+palavra, espaço, hífen ou linha por conta própria. Hidden e nowrap do
+contexto são respeitados. Essa origem explícita é preservada na sequência
+privada para distingui-la das oportunidades normais ao redor de imagens.
+
+### Blocos dentro de inline
+
+Um bloco em fluxo dentro de inline divide os ancestrais inline em trechos
+antes/depois, para que o construtor comum de filhos receba a sequência real
+inline/bloco/inline. A preparação usa cópias rasas dos nós de ligação na
+arena do frame e uma tabela de estilos que referencia os estilos originais.
+Filhos atômicos/blocos conservam suas subárvores. Depois do layout, as
+referências das caixas às cópias voltam aos nós originais. O DOM e sua
+revisão não mudam; foco e eventos continuam usando a identidade original.
+O caminho só é ativado quando há esse aninhamento. Margens e floats seguem
+o construtor de fluxo existente, em vez de simular um bloco como palavra
+atômica. Decoração de fragmentos inline complexos continua na família de
+pintura/texto.
+
+### Placeholders de elementos adiados
+
+`audio`, `video`, `object`, `embed` e `track` usam uma caixa de texto
+atômica com a mensagem `"<tag> is not supported yet."`. O texto pertence ao
+layout, sem mutar o DOM. Filhos, inclusive conteúdo de fallback e elementos
+posicionados, não são desenhados. A folha UA fornece `inline-block`, borda,
+padding e fundo; CSS do autor pode alterar a aparência e ocultar a caixa.
+Não há reprodução, decodificação nem carregamento desses recursos.
 
 ### Rascunho do layout
 
@@ -113,15 +412,15 @@ Regras que explicam a maior parte do comportamento:
   (`tbox_style.decoration_propagated`). O run desenha as próprias linhas e
   as herdadas, estas com estilo, cor e espessura do ancestral decorado mais
   próximo.
-- **`<p>`, `<h1>`–`<h6>`, `<li>`, `<td>`/`<th>`, `<caption>` e `<summary>`**
-  são um único contexto inline, a menos que tenham um filho direto de bloco
+- **`<p>`, `<h1>`–`<h6>`, `<li>`, `<td>`/`<th>`, `<caption>`, `<summary>`, `<button>` e `<pre>`**
+  são um único contexto inline, a menos que tenham um filho de bloco
   em fluxo (`display: block`/`flex`/`grid`, não `absolute`/`fixed`): aí viram
   container de bloco, com o texto antes e depois do bloco em caixas
   anônimas (`tbox_layout_is_inline_box`). Num `<li>` assim, o marcador vai
   para a primeira caixa anônima; se o item começa com um bloco, o marcador
-  fica ao lado do topo desse bloco. Um bloco dentro de um elemento
-  **inline** (`<span><div>…</div></span>`) ainda é achatado em linha, e
-  `<button>`/`<pre>` ignoram filhos de bloco.
+  fica ao lado do topo desse bloco. Um bloco dentro de inline divide os
+  ancestrais inline em trechos antes/depois, usando cópias de ligação no
+  frame e restaurando a identidade dos nós nas caixas.
 - **`::before`/`::after`** são nós sintéticos (tag `::before`/`::after`,
   um filho de texto) que a Style cria; `tbox_layout_build` os encaixa como
   primeiro/último filho do elemento enquanto monta a árvore e os retira no
@@ -160,9 +459,9 @@ dos demais elementos. Isso inclui spans aninhados e texto auxiliar
 | Área | Situação |
 |---|---|
 | **Fluxo de bloco** | Largura do pai, `width`/`height`, min/max, `box-sizing`, `aspect-ratio`, `min-content`/`max-content`/`fit-content`. |
-| **Margens** | Collapsing entre irmãos adjacentes (`max` das duas). Com margem negativa, o par soma. Sem collapsing pai/filho. |
+| **Margens** | Autos horizontais após min/max-width, com distribuição da sobra e excesso por direção do pai. Collapsing entre irmãos, pai/filho e através de blocos vazios: maior positiva + menor negativa. Bordas, padding, linhas, BFC e clearance delimitam os conjuntos; altura/min-height controlam a propagação inferior. |
 | **Texto em linha** | Quebra por palavra, `white-space` (normal, nowrap, pre, pre-wrap, pre-line, break-spaces), `overflow-wrap`, `word-break`, hifenização por soft hyphen (o traço mostrado vem de `hyphenate-character`), `line-break: anywhere`, `text-align` (incl. justify, desligável com `text-justify: none`), `text-align-last`, `text-indent` (hanging, each-line), `text-wrap: balance`, `line-height`, `letter-`/`word-spacing`, `text-overflow`, `line-clamp`, `tab-size`. |
-| **Posicionamento** | `relative`, `absolute` (contra o ancestral posicionado mais próximo), `fixed` (contra a janela), `sticky` (só eixo vertical), `z-index`, `inset`. Com `width: auto`, `absolute`/`fixed` com `left` e `right` estica entre eles. Com um só, é shrink-to-fit: max-content, limitado ao que sobra ao lado do deslocamento, e no mínimo min-content. |
+| **Posicionamento** | `relative`, `absolute` (contra o ancestral posicionado mais próximo), `fixed` (contra a janela), `sticky` (dois eixos, insets limitados pelo scrollport e containing block), `z-index`, `inset`. Com `width: auto`, `absolute`/`fixed` com `left` e `right` estica entre eles; com um só, é shrink-to-fit. Insets definidos distribuem espaço livre entre margens auto; excesso/overconstraint horizontal usa a direção do containing block. Bottom com altura de conteúdo é finalizado após medir a caixa. |
 | **Listas** | Marcadores `outside`/`inside`, `list-style-type` (disc, circle, square, decimal, letras, romanos, grego, disclosure…), `list-style-image`, `::marker` (cor, fonte, `content`). |
 | **Tabelas** | `caption`, `colgroup`/`col`, `thead`/`tbody`/`tfoot`, `colspan`/`rowspan`, `border-collapse`, `border-spacing`, `table-layout: fixed`, `empty-cells`, `vertical-align` em células, blocos dentro de células. Layout automático como nos navegadores: cada coluna tem min/max-content e talvez largura em `px` ou `%`. Tabela com `width: auto` encolhe até o conteúdo. A sobra vai primeiro às colunas `%`, depois às fixas, depois às automáticas até o max-content, e o resto na proporção dele. Linhas com `visibility: collapse` dimensionam as colunas. O `height` em px de um `<tr>` é a altura mínima da linha, também numa linha sem células. A folha UA dá `border-spacing: 2px` e `padding: 1px` às células. |
 | **Multicolunas** | `column-count`, `column-width`, `columns`, `column-gap`, `column-fill`, `column-rule` e longhands, `column-span: all`; fragmentação de blocos e linhas. |
@@ -172,7 +471,7 @@ dos demais elementos. Isso inclui spans aninhados e texto auxiliar
 | **`direction`** | `ltr`/`rtl` (CSS ou atributo HTML `dir`, que perde para qualquer CSS), herdado: troca o lado de `*-inline-start`/`-end` (margens, paddings, `inset`, bordas e cantos lógicos), resolve `text-align: start`/`end` (e o `start` inicial), faz uma linha flex (`row`) começar na direita e é a direção base do texto [bidirecional](09-texto-e-fontes.md#texto-bidirecional). |
 | **`unicode-bidi`** | `normal`, `embed`, `isolate`, `bidi-override`, `isolate-override`, `plaintext` (não herdado; `<bdo>`, `<bdi>` e `dir` dão o valor padrão): ver [Texto bidirecional](09-texto-e-fontes.md#texto-bidirecional). |
 | **Imagens** | `<img>` inline ou como caixa (block/flex item), proporção preservada, `object-fit`, `object-position`, `image-rendering`. PNG/JPEG etc. via `stb_image`. `<img>` inline ocupa na linha a caixa de margem inteira, com padding, borda e margem, e pinta fundo e borda como uma caixa. A imagem preenche o content box. Escala em luz linear: filtro triangular (bilinear) ao ampliar, como nos navegadores, e Mitchell ao reduzir. `pixelated`/`crisp-edges` usam o pixel mais próximo. |
-| **Overflow** | `overflow-y: auto/scroll/hidden/clip`, `overflow-x` com recorte; rolagem vertical com barras. |
+| **Overflow** | `overflow-y: auto/scroll/hidden/clip`, `overflow-x` com recorte; rolagem nos dois eixos com barras. Limites horizontais medidos antes da translação, inclusive à esquerda em RTL; overflow de descendentes recortados não se propaga. |
 | **Unidades de viewport e `@media`** | Resolvidas contra o tamanho atual da janela. |
 | **`zoom`** | `normal`, `<number>`, `<percentage>` (ver [abaixo](#zoom)). Afeta o layout, não é transformação. |
 | **`resize`** | Alça no canto da caixa que muda `width`/`height` arrastando (ver [Redimensionar](06-eventos-e-interatividade.md#redimensionar-resize)). |
@@ -200,6 +499,12 @@ embutidos dos controles (caixa do checkbox, setas, barras de rolagem, a
 alça de `resize`) não ampliam; propriedades registradas por `@property`
 são substituídas sem zoom e ampliadas pela propriedade que as usa. Veja
 `tests/assets/interaction-zoom-and-resize.html`.
+
+text-align start/end em plaintext usa a direção inline do parágrafo; linhas
+neutras conservam a direção anterior para alinhamento, separada dos níveis
+UBA. O fallback de justify na última linha também usa esse início lógico.
+Input/textarea/select horizontais têm sincronização visual no contexto;
+a área do rótulo do select é compartilhada com o recorte no render.
 
 ## Escrita vertical
 
@@ -280,7 +585,7 @@ itens flex (`tbox_style_finish_float`).
 
 Cada contexto de formatação de bloco (BFC) tem um `tbox_layout_floats`,
 criado pela caixa que o estabelece (raiz, float, `absolute`/`fixed`,
-`inline-block`, flex e itens flex, `display: flow-root`, `overflow` ≠
+`inline-block`, flex/grid e seus itens, `display: flow-root`, `overflow` ≠
 `visible`, tabelas e células, imagens e controles) e passado aos
 descendentes em `tbox_layout_positioned_context.floats` — nada global. Ele
 guarda os floats já postos, em coordenadas absolutas, e responde quanto
@@ -360,8 +665,7 @@ ficam na caixa do contêiner e reutilizam a pintura de bordas.
   termina antes da margem e o seguinte começa depois dela, sem deslocar o
   topo da coluna. O espaço de bordas e padding continua preservado.
 - O contêiner estabelece um contexto de formatação independente (sem
-  collapsing entre a margem do contêiner e a dos filhos, como no fluxo de
-  bloco atual). Os fragmentos compartilham nó DOM, mas têm retângulos e runs
+  collapsing entre a margem do contêiner e a dos filhos). Os fragmentos compartilham nó DOM, mas têm retângulos e runs
   próprios; hit testing funciona também nas colunas que transbordam.
 - Transições/animações interpolam count (inteiro), width, gap, largura e cor
   da regra; trocas com `auto`/`normal` são discretas.
@@ -470,12 +774,12 @@ repintada.
 - **`clip`** só aceita `rect()` (com vírgulas ou espaços, lados `auto`) em
   caixas `absolute`/`fixed`; perde para `clip-path` quando os dois existem e
   não aceita `inherit`/`initial`/`unset`.
-- **`absolute`/`fixed` sem `left`/`right` (ou sem `top`/`bottom`)** vão para
-  o canto do containing block, não para a posição estática "natural".
-- **Ancestral posicionado com `height: auto`**: descendentes `absolute`
-  ancorados por `bottom` veem um containing block mais baixo que o real.
-- **Margens negativas** entre irmãos somam em vez de colapsar pelo algoritmo
-  completo.
+- **Posição estática** usa âncoras no fluxo e nas linhas; percentuais de
+  descendentes em medidas intrínsecas e caminhos de aspect-ratio/replaced
+  ainda conservam os limites de dimensionamento especializado.
+- **Finalização de containing blocks**: alturas finais já são usadas por
+  absolutos/fixos no fluxo de bloco comum. A integração com áreas de Grid,
+  alinhamento de Flex e referenciais verticais continua parcial.
 - **`box-shadow` e `text-shadow` com blur** continuam aproximados em
   degraus; o blur de `filter`, `drop-shadow()` e `backdrop-filter` é
   gaussiano (três box blurs), numa [camada](#camadas-de-composição).
@@ -488,7 +792,8 @@ repintada.
   ~0,1 s por blur num build Release.
 - **`direction: rtl`** reordena o texto ([bidi](09-texto-e-fontes.md#texto-bidirecional)),
   mas não move o marcador de lista, a barra de rolagem ou o eixo cruzado de um flex em
-  coluna; `text-align-last: start`/`end` continuam físicos.
+  coluna. `text-align-last: start`/`end` usam a direção inline de cada linha,
+  inclusive após herança e em plaintext.
 - **`transform`** é 2D: as funções 3D são achatadas por projeção
   ortográfica, sem `perspective`; ver [Transformações](#transformações).
 - **`border-image`** não tem prefixo `-webkit-`, não anima e com `repeat`
@@ -507,10 +812,21 @@ repintada.
 
 Detalhes e o motivo de cada um: [Débito técnico](dev/debito-tecnico.md#layout).
 
+## Recorte de overflow por eixo
+
+O incremento de recorte independente distingue clip de hidden. Clip não
+estabelece scrollport nem BFC; visible/clip permanecem não roláveis, enquanto
+visible/clip pareados com um valor rolável computam para auto/hidden.
+Internamente o recorte pode deixar um eixo aberto. Na display list essa
+informação é explícita em clip_axis; o valor zero preserva o recorte comum
+nos dois eixos. O raster limita o eixo aberto à região finita de trabalho,
+inclusive em camadas e damage, sem coordenadas infinitas nem casts fora de
+faixa. Hit testing usa os mesmos eixos. Overflow-clip-margin e geometria
+ortogonal/3D continuam em seus complementos de família.
+
 ## Não implementado
 
-rolagem horizontal de containers, transformações 3D (perspectiva,
-`preserve-3d`).
+Overflow-clip-margin e transformações 3D (perspectiva, `preserve-3d`).
 
 ## Da caixa ao desenho
 

@@ -1,4 +1,4 @@
-/* The Unicode Bidirectional Algorithm (UAX #9, revision for Unicode 16.0):
+/* The Unicode Bidirectional Algorithm (UAX #9, Unicode 18.0, revision 52):
  * explicit levels (X1-X10), weak types (W1-W7), paired brackets (N0),
  * neutrals (N1-N2), implicit levels (I1-I2) and the line rules L1/L2.
  * Mirroring (L4) is left to the shaper (tbox_bidi_mirror). Checked against

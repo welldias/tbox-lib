@@ -1,0 +1,29 @@
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quirks image cell widths</title>
+<style>
+body { margin:20px; font:14px/20px sans-serif; color:#123456; }
+h1 { margin:0 0 18px; font-size:24px; line-height:30px; }
+.grid { display:grid; grid-template-columns:220px 220px 220px; gap:18px; }
+section { height:150px; }
+p { margin:0 0 10px; }
+table { width:40px; border-spacing:0; background:#abc; }
+td { padding:0; }
+img { width:20px; height:20px; }
+.atomic img { display:inline-block; }
+.fixed td { width:40px; }
+</style>
+</head>
+<body>
+<h1>Quirks image cell widths</h1>
+<div class="grid">
+<section><p>Auto cell keeps images together</p><table><tr><td><img src="yellow.png"><img src="black.png"><img src="yellow.png"></td></tr></table></section>
+<section><p>Inline wrapper keeps the rule</p><table><tr><td><span><img src="yellow.png"><img src="black.png"><img src="yellow.png"></span></td></tr></table></section>
+<section class="atomic"><p>Inline-block images</p><table><tr><td><img src="yellow.png"><img src="black.png"><img src="yellow.png"></td></tr></table></section>
+<section><p>Block wrapper allows wrapping</p><table><tr><td><div><img src="yellow.png"><img src="black.png"><img src="yellow.png"></div></td></tr></table></section>
+<section class="fixed"><p>Defined cell width allows wrapping</p><table><tr><td><img src="yellow.png"><img src="black.png"><img src="yellow.png"></td></tr></table></section>
+<section><p>WBR affects sizing, not final wrapping</p><table><tr><td><img src="yellow.png"><wbr><img src="black.png"><img src="yellow.png"><img src="black.png"></td></tr></table></section>
+</div>
+</body>
+</html>

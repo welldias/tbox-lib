@@ -143,14 +143,18 @@ todas as fixtures são iguais byte a byte).
 
 ## Texto bidirecional
 
-O algoritmo bidi do Unicode (UAX #9, Unicode 16.0) é implementação
+O algoritmo bidi do Unicode (UAX #9 revisão 52, Unicode 18.0) é implementação
 própria, sem dependência: `src/base/tbox_bidi.c` resolve os níveis de um
 parágrafo (regras P2–I2, com sequências de isolamento e pares de
 parênteses N0) e reordena uma linha (L1, L2); as tabelas de classe,
 espelhamento e pares de parênteses são dados `static const` gerados do UCD
-(`src/base/tbox_bidi_tables.c`, ~9 KB de faixas). O conjunto passa nos
-91 707 casos do `BidiCharacterTest.txt` do Unicode 16 (verificado à parte;
-o teste `bidi` traz uma amostra).
+(`src/base/tbox_bidi_tables.c`, 766 faixas, gerador com SHA-256 das entradas).
+Passa nos 91 707 casos de `BidiCharacterTest.txt` e nas 770 241 combinações
+de `BidiTest.txt` Unicode 18.0, nos builds normal e ASan/UBSan. A ferramenta
+`tbox_bidi_conformance` recebe os arquivos completos por caminho; duas
+amostras determinísticas entram no ctest. Nenhum dado é baixado no build.
+Os corpora verificam níveis e reordenação até L2; não certificam shaping
+nem pintura de glifos (L3/L4).
 
 ```mermaid
 flowchart LR
@@ -189,12 +193,60 @@ flowchart LR
   glifos na ordem visual (o `cluster` aponta para o texto). Um fundo de
   `<span>` cobre cada pedaço visual do elemento separadamente — um inline
   partido pela reordenação tem vários retângulos, como num navegador.
-- **Cursor de `<input>`**: `tbox_layout_bidi_caret_x` põe o caret na
-  posição visual do offset lógico (na borda do caractere seguinte), e num
-  campo `rtl` soma o deslocamento do alinhamento. Seleção, clique e setas
-  continuam lógicos.
+- **Edição horizontal de input/textarea**: clique, setas e seleção usam
+  posições visuais, mantendo offsets lógicos em bytes. O select e seu
+  popup também reordenam rótulos. Veja a seção seguinte.
 
 Veja `tests/assets/text-bidi.html`.
+
+### Edição visual dos controles
+
+Um mapa privado em `src/font/` combina parágrafo resolvido por UAX #9,
+reordenação de cada linha por L1/L2, shaping com direção explícita e
+fronteiras de grafema. Ele fornece os trechos visuais, posições de caret,
+hit testing e intervalos de seleção. Prefixos precisam ser medidos com a
+mesma direção do trecho, inclusive quando o espelhamento muda o avanço.
+O mapa vive na arena do chamador. Eventos reutilizam mapas do frame e
+usam uma arena temporária quando o valor mudou; a pintura usa a do frame.
+Campos conservam somente mapas do frame atual, reutilizados nos eventos;
+mutação do valor e início do frame limpam essas referências. Input usa uma
+linha canônica e textarea conserva um parágrafo resolvido compartilhado
+pelas linhas suaves, evitando cópias quadráticas na arena. Seleção colorida
+divide os glifos em lotes por intervalo, preservando partes de ligaduras
+pelo recorte sem redesenhar todos os glifos para cada retângulo.
+
+Nos campos, o offset continua lógico e em bytes. Uma afinidade privada
+distingue a borda do grafema anterior da borda do seguinte quando o mesmo
+offset tem duas posições. Clique escolhe a borda do grafema visual atingido;
+setas horizontais percorrem posições visuais. Home/End preservam início/fim
+lógico da linha. A seleção continua um intervalo lógico e pode gerar vários
+retângulos separados na tela. A pintura do fundo e da cor acompanha esses
+intervalos, preservando o texto intermediário que não foi selecionado.
+
+Textarea resolve o parágrafo antes da quebra suave e aplica L1/L2 por
+linha, conservando o contexto anterior. O rótulo selecionado do select e as linhas do popup usam
+o mesmo shaping visual. O espaço do ícone é reservado no lado inline-end
+do controle, compartilhando a geometria entre alinhamento e recorte. Senhas usam o texto mascarado e mapeiam as bordas
+de volta aos grafemas do valor, sem resolver a direção dos caracteres
+secretos. Estados de edição são por campo; não há novo estado global.
+
+A direção usada para alinhar uma linha é distinta do nível do parágrafo
+UBA: em plaintext sem caracteres fortes, UAX #9 mantém o nível inicial
+LTR, enquanto o alinhamento conserva a direção inline da linha anterior
+(ou direction do bloco na primeira linha), conforme
+[CSS Text 3 §8.3](https://www.w3.org/TR/css-text-3/#bidi-linebox).
+Os mapas e as palavras de layout conservam esse valor separado; ele não
+altera os níveis dos caracteres. start/end e o fallback de justify na
+última linha usam essa direção inline, inclusive em blocos comuns.
+
+
+### Alinhamento da última linha
+
+start/end de text-align-last precisam conservar a semântica lógica após
+computação e herança. São valores próprios acrescentados ao enum público,
+preservando os números dos valores existentes. O layout resolve o lado pela
+direção inline de cada linha (incluindo plaintext), enquanto left/right
+continuam físicos. Não foi acrescentado estado global ou outro parser.
 
 ## Escrita vertical
 
@@ -238,6 +290,88 @@ e outras decorações seguem o lado de baixo da linha no referencial (à
 esquerda em `vertical-rl`, à direita em `vertical-lr`). Veja
 `tests/assets/text-vertical-writing.html`.
 
+## Fallback de fontes por cluster
+
+A seleção passa a verificar a cobertura do cluster antes de aceitar uma
+face. Tenta cada família CSS em ordem, com os mesmos parâmetros de peso,
+largura, itálico, tamanho, kerning e features. Prefere uma única fonte que
+cubra o grafema; se nenhuma cobrir tudo, procura os caracteres restantes
+separadamente, sem transformar a troca de fonte em oportunidade de quebra.
+Controles, seletores de variação e demais Default_Ignorable não exigem
+glifos visíveis; a seleção específica de variantes precisa consultar o
+formato 14, além do cmap comum. Esse matching está integrado com ambos os
+shapers; o caminho simples continua sem GSUB/GPOS.
+
+O pedido público `tbox_font_query` ganha `characters` e `fallback` no fim
+da estrutura. Pedidos normais permanecem estritos quanto à família;
+fallback instalado permite substituição do sistema, restringindo o charset
+solicitado. Resolvers próprios podem ignorar esses campos, e a cobertura é
+conferida no cache antes de usar seu resultado. A view só vive durante a
+chamada; bytes resolvidos são copiados/internados antes de `out_release`,
+como nas famílias normais. A mudança de struct exige recompilar clientes.
+
+Fontconfig fornece o primeiro candidato ordenado que cubra o charset; sem
+esse backend, as famílias registradas e o resolver da aplicação continuam
+usáveis. Faces e bytes vivem no cache, resultados de matching são guardados
+por instância e invalidados ao registrar fontes. Nenhum estado global novo
+é necessário. Cada lista de famílias tem uma face lógica própria, com bytes
+compartilhados com a primária. O itemizador fica no shaping: agrupa trechos
+contíguos com a mesma fonte sem criar oportunidades de quebra nas palavras.
+`tbox_glyph.font`, acrescentado no fim, indica a face de fallback; NULL usa
+a face do run. Medição, caret e pintura consomem assim os mesmos avanços,
+inclusive nos controles. Bounds de tinta, raster e hash de damage
+consideram essa face. A API mantém os offsets de cluster no texto original.
+Máscaras de senha selecionam a fonte das marcas exibidas, sem consultar os
+caracteres secretos no resolver do sistema.
+
+Cada face lógica guarda até 64 resultados de matching de clusters de até
+64 bytes (tabela com 128 posições), incluindo falhas. Clusters maiores
+continuam funcionando sem esse cache. Até oito fontes instaladas já
+escolhidas são reaproveitadas, depois das famílias CSS e da fonte padrão,
+sem reler o arquivo para cada novo caractere. Os runs moldados conservam
+seu cache anterior. Registrar uma fonte invalida ambos por geração,
+inclusive quando o chamador ainda usa uma face lógica obtida antes.
+
+Referência: algoritmo de matching e §5.3 de CSS Fonts 4 (Working Draft),
+https://www.w3.org/TR/css-fonts-4/#cluster-matching. Esse pacote não implica
+suporte a todas as regras de fontes variáveis ou de emoji colorido.
+
+## Grafemas estendidos
+
+A etapa 6 usa UAX #29, Unicode 18.0.0, para fronteiras de grafemas
+estendidos. O módulo privado `base/tbox_grapheme` consulta tabelas
+imutáveis geradas do UCD, sem dependência de sistema nem estado global.
+O gerador fixa versão e fontes; o corpus oficial `GraphemeBreakTest` fica
+em `external/unicode/` junto da licença. O bidi mantém sua versão própria,
+explicitada abaixo: atualizar a segmentação não altera suas tabelas.
+
+`next` percorre um grafema com estado local; `previous` procura fronteiras
+para trás, com lookbehind apenas para as regras contextuais (indic,
+emoji/ZWJ e paridade de indicadores regionais). Não há cópia do texto nem
+alocação por tecla. UTF-8 continua centralizado em `tbox_string`.
+
+O medidor mantém passos por codepoint para clientes que precisam deles e
+ganha um passo por grafema, que acumula os prefixos até uma fronteira
+válida. Quebra de emergência, `break-all`, min-content, reticências, clique,
+seleção e edição dos controles devem usar esse passo ou as fronteiras da
+base. Uma ligadura de letras separadas continua com posições internas de
+caret; um acento combinante e sua base permanecem juntos. Inserir/remover
+texto pode unir os grafemas vizinhos: o caret é normalizado depois da
+mutação. A máscara de senha será tratada no mesmo pacote, mantendo seus
+offsets associados ao texto original.
+
+Para fronteiras através de elementos inline, a coleção prepara um mapa de
+fronteiras para cada sequência de texto contíguo. Os bytes concatenados e
+o mapa vivem na arena temporária das palavras; os trechos continuam com
+seus próprios estilos e identidades. Um fragmento pode terminar dentro de
+um grafema, mas não oferece quebra ali; min-content acumula esses fragmentos
+antes de considerar a próxima oportunidade. Espaços, wbr, quebras forçadas
+e caixas atômicas delimitam o contexto; floats e posicionados não inserem
+caracteres no texto em fluxo. O caminho ASCII e palavras isoladas dispensam
+o mapa. Shaping conjunto através dos estilos é um complemento diferente.
+Segmentar grafemas também não substitui o algoritmo de quebra de linha
+UAX #14.
+
 ## Largura de cada prefixo
 
 Quem precisa da largura de **cada prefixo** de um trecho (posicionar o
@@ -267,15 +401,18 @@ de "i" vira um glifo só; sozinho, "f" é outro). O medidor dá a primeira,
 que é a que corresponde ao que está desenhado. Custo: um shaping por trecho
 e O(n) passos.
 
-`tbox_text_measurer_init_masked` mede como se cada codepoint fosse um único
+`tbox_text_measurer_step_grapheme` avança até a próxima fronteira de
+grafema, somando os mesmos prefixos, e é usado por clique e wrapping.
+`tbox_text_measurer_init_masked` mede como se cada grafema fosse um único
 caractere de substituição (a máscara do `<input type=password>`); o layout
 desenha a máscara com o mesmo shaper, então cursor e texto coincidem.
 
 ## O que funciona
 
 - `font-family` — **a lista inteira**: o cache tenta cada nome em ordem,
-  `@font-face` e Fontconfig, e fica com o primeiro que existe; sem nenhum, a
-  família padrão (serif). Nomes genéricos (`serif`, `sans-serif`,
+  `@font-face` e Fontconfig, verificando cobertura por cluster. Usa a fonte
+  padrão e o fallback instalado quando necessário; sem glifo disponível,
+  conserva a substituição da primária. Nomes genéricos (`serif`, `sans-serif`,
   `monospace`...) sempre resolvem. `<pre>` e `<code>` usam `monospace` pela
   folha user-agent, com `medium` de 13px. O estilo guarda a lista sem
   aspas, separada por vírgula, até `TBOX_FONT_FAMILY_CAPACITY` bytes.
@@ -288,7 +425,7 @@ desenha a máscara com o mesmo shaper, então cursor e texto coincidem.
   carregada num tamanho em que a altura do "x" (`tbox_font_face_x_height`:
   métrica OS/2, ou o glifo "x") é número × `font-size`. Unidades `em`
   continuam usando o `font-size` declarado. `from-font` equivale a `none`
-  (cada elemento usa uma única fonte); outras métricas (`cap-height`,
+  neste cálculo da primária; outras métricas (`cap-height`,
   `ch-width`…) são ignoradas.
 - `font-variant-position: sub`/`super`, sintetizado (sem recursos
   OpenType): onde o valor muda, a fonte encolhe como `smaller` (÷1,2), e o
@@ -351,22 +488,23 @@ desenha a máscara com o mesmo shaper, então cursor e texto coincidem.
   nem contexto através de um espaço ou de uma fronteira de elemento. (O
   custo de refazer isso a cada frame é coberto pelo [cache de
   runs](#cache-de-runs).)
-- **Unidade é o codepoint, não o grafema.** Cursor, backspace,
-  `break-all`, reticências e máscara de senha andam por codepoint: um "é"
-  decomposto (e + U+0301), emojis com modificador/ZWJ e bandeiras podem ser
-  partidos. Ver [Débito técnico](dev/debito-tecnico.md#segmentação-por-grafema).
-- **Sem fallback por glifo.** Cada trecho usa uma fonte; um caractere que
-  não existe nela não é buscado em outra.
-- **Bidi parcial na edição e nos controles.** O texto é reordenado
-  ([Texto bidirecional](#texto-bidirecional)), mas no `<input>` só o caret
-  segue a ordem visual: seleção, clique e setas são lógicos; o
-  `<textarea>`, o rótulo do `<select>` e as reticências de
-  `text-overflow` não são reordenados/supõem LTR. `text-align: start` com
-  `unicode-bidi: plaintext` usa o `direction` do bloco, não o do
-  parágrafo.
-- **Fallback por glifo**: a lista escolhe uma face por run, e não por
-  caractere. Um glifo que falta na face escolhida não é procurado no
-  próximo nome.
+- **Grafemas e shaping têm contextos distintos.** Wrapping e mínimo
+  preservam grafemas através de estilos inline; inicial e reticências LTR
+  também usam os mapas privados. O shaping ainda é por palavra/estilo:
+  preservar a fronteira não posiciona uma marca com o contexto da base em
+  outro trecho. UAX #14, bidi das reticências e tailoring tipográfico são
+  complementos distintos. Ver [Débito técnico](dev/debito-tecnico.md#segmentação-por-grafema).
+- **Matching de fontes ainda parcial.** O núcleo cobre cmap e variantes
+  de formato 14. Normalização canônica, suporte obrigatório de shaping de
+  cada script, unicode-range, métricas normal/size-adjust por fallback,
+  fontes bitmap/coloridas e faces de coleções seguem como complementos de
+  fontes. O contexto entre estilos ainda depende do shaping compartilhado.
+- **Complementos bidi.** Reticências de text-overflow ainda supõem LTR;
+  Edição em escrita vertical,
+  seleção de texto comum e mais de seis marcas inline por palavra continuam
+  pendentes. A navegação visual horizontal dos campos não depende dessas
+  extensões. Em plaintext, o fallback de direção inline em linhas neutras
+  segue CSS Text 3; Firefox ainda diverge no fixture de controles.
 - **`@font-face` remoto** (URLs `http`) e faixas de peso não são suportados.
 - **Sem limite de tamanho** no cache de faces (um documento de UI usa poucas
   combinações).

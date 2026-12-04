@@ -29,14 +29,34 @@ saem da lista (o histórico deles está em [historico.md](historico.md)).
 - **O que é:** `asin`/`acos`/`atan`/`atan2` operam com entradas finitas;
   `atan2` não resolve percentuais de comprimento pendentes nem dimensões de
   tempo/frequência. O contexto de opacidade converte percentuais em números.
-  Ângulos suportam aritmética básica, comparações e trigonometria, mas ainda
-  não as demais funções escalares (`abs`, `hypot`, `round`, `mod`, `rem`).
-  Funções matemáticas em componentes de cor seguem fora desse avaliador.
+  Ângulos também preservam o tipo em `abs`, `hypot`, `round`, `mod` e
+  `rem`; `sign` de ângulo produz número. Funções matemáticas em componentes
+  de cor e operações que dependem de percentuais não resolvidos seguem fora
+  desse avaliador.
 - **Quando resolver:** ao ampliar os tipos matemáticos ou conectar novos
   consumidores; preservar a distinção entre ângulos, números e comprimentos.
 - **Código:** `src/style/tbox_style_functions.c`, `tbox_style_internal.h`.
 
 ## Pipeline
+
+### Float sob ancestral posicionado sem contexto próprio
+
+Um float comum sob position:relative/z-index:auto pode ser pintado antes do
+fundo do ancestral e ficar coberto. O coletor o promove ao contexto externo;
+o percurso de ordem usado por hit testing compartilha essa decisão. O
+fixture effects-positioned-floats distingue ancestral estático, relativo
+auto e relativo com z-index zero. Corrigir os percursos juntos na etapa 9
+de pintura, preservando a participação de descendentes posicionados no
+contexto externo. Toca render/paint_order, contexto de hit-test e raster.
+
+### Interoperabilidade de inlines vazios em quirks
+
+O fixture html-quirks-empty-inline mede altura 20/60 no Firefox para spans
+vazios com margem horizontal; a tbox zera a contribuição sem borda/padding
+horizontal conforme Quirks §3.3 e seus casos WPT de margin. O fixture
+standards passa. Não confundir a diferença medida com conformidade integral
+de line boxes: métricas de ancestrais inline ainda precisam ser propagadas.
+Revisitar com a família de texto e a execução do WPT em mais motores.
 
 ### Estilo e layout incrementais
 
@@ -259,6 +279,18 @@ saem da lista (o histórico deles está em [historico.md](historico.md)).
 
 ## Build e empacotamento
 
+### Triagem da análise estática global (2026-12-03)
+
+A execução global de cppcheck foi interrompida após apontar achados em
+arquivos que não foram alterados no incremento de recuperação HTML:
+`tbox_font_face_cache.c` (`uninitvar` na criação da chave),
+`example/table_virtual_demo.c` (`nullPointer`) e sugestões de const em
+virtualização de tabelas, fontes e estilos. Exigem triagem antes de serem
+classificados como defeitos reais; não foram corrigidos por uma mudança
+de escopo do parser. A análise dirigida das nove unidades de tradução de
+HTML/contexto passou sem achados após ajustes de const. O relatório global
+em `build/cppcheck-report.txt` é parcial, não uma execução aprovada.
+
 ### Consumo por outro projeto
 
 - **O que é:** resolvido em parte (2026-10-25): o tbox funciona como
@@ -293,11 +325,25 @@ saem da lista (o histórico deles está em [historico.md](historico.md)).
 
 ### Limites das at-rules de cascata
 
-`@scope` não aceita `&` nem seletores relativos (`> p`; use `:scope > p`).
+`@scope` aceita nesting, `&`, combinadores iniciais e declarações diretas
+na raiz; permanecem os limites gerais dos seletores.
 `@property` não tem gramáticas compostas (`<length>+`, `|`), `currentColor`
 nem valor inicial relativo, e as propriedades registradas não fazem
 transição. `@counter-style`: até 64 símbolos, 16 intervalos de `range` e
 4096 repetições de `pad`.
+
+### Seletores — limites após listas funcionais (2026-12-03)
+
+Is/where/not/has, filtro of em nth-child/nth-last-child e especificidade
+das listas estão implementados; id/classe respeitam quirks na consulta e
+na cascata indexada. O núcleo de CSS nesting está implementado. Restam
+escapes/namespaces completos e
+invalidação de todo o grupo por pseudo-classe desconhecida no topo (o
+contrato legado ainda é nunca casar essa pseudo-classe). `:has()` percorre
+descendentes/irmãos por candidato; não tem índice relacional nem cache e
+pode ter custo quadrático. Medir antes de introduzir cache ou invalidação.
+Funções aninhadas são limitadas a 64; coeficientes An+B, a INT32_MAX em
+módulo. O compartilhamento de estilo trata has/nth/estado como contextual.
 
 ### Limites das container queries
 
@@ -329,6 +375,15 @@ Limites: 64 tags distintas em `font-feature-settings` e nomes de paleta de
 até 63 bytes. Sem HarfBuzz nada disso tem efeito.
 
 ### Limites das transformações
+
+Extents da rolagem horizontal usam geometria de layout, sem projeção de
+transformações rotacionadas/3D ou ink overflow. Barras continuam overlay;
+scrollbar-gutter stable reserva somente a faixa vertical. A barra horizontal
+usa min-width da parte, com mínimo padrão de 18px. Snap/overscroll funcionam
+nos dois eixos, com intervalos para áreas grandes, filtragem pelo outro eixo
+e reencaixe por identidade. A escolha simultânea de alvos incompatíveis nos
+dois eixos e o modo experimental pair permanecem parciais. A busca por
+intervalos tem custo quadrático no número de candidatos; otimizar após perfil.
 
 Controles com geometria interna (cursor de texto, slider, barra de rolagem,
 popups) não levam o ponteiro pela inversa da matriz; `backdrop-filter`
@@ -393,19 +448,15 @@ expressões percentuais com limites em `offset-distance`/`-position`/
 `-anchor` interpolam de forma discreta; dados de `path()` até 4095 bytes,
 polígonos até 32 vértices, amostragem até 16384 segmentos.
 
-### `<br>` sozinho entre blocos
-
-Um `<br>` entre dois blocos não vira uma linha anônima (o navegador dá uma
-linha em branco); visto ao testar a multicoluna.
-
 ### Limites do texto bidirecional
 
-No `<input>`, seleção, clique e setas seguem a ordem lógica (só o caret é
-visual); `<textarea>` e o rótulo do `<select>` não são reordenados; as
-reticências de `text-overflow` supõem LTR; com `unicode-bidi: plaintext`,
-`text-align: start` segue o `direction` do bloco; mais de 6 marcas
-aninhadas por palavra são ignoradas; o marcador de lista em `rtl` continua
-à esquerda.
+Edição horizontal de input/textarea, rótulos do select/popup e alinhamento
+plaintext foram entregues em 2026-12-04. Continuam: reticências bidi,
+edição vertical, seleção de texto comum,
+mais de seis marcas inline por palavra e marcador de lista RTL à esquerda.
+text-align-last start/end passou a conservar a semântica lógica em
+2026-12-04. Mapas são privados e invalidados em mutação/início do frame; uma afinidade
+mantém as duas posições de um offset sem alterar a API de valor lógico.
 
 ### Contorno em fontes bitmap
 
@@ -428,14 +479,6 @@ continua sem estilo; `initial-letter` usa estilo uniforme no trecho e a
 altura sujeita ao arredondamento da fonte; `hanging-punctuation` só em
 escrita horizontal LTR.
 
-### Espaço em branco entre `inline-block`
-
-O tbox não dá largura ao espaço em branco entre caixas `inline-block`
-(o navegador dá um espaço da fonte): duas caixas que somadas cabem
-exatamente na linha ficam lado a lado no tbox e quebram no navegador.
-Visto em `backgrounds-border-image.html` (1px), `layout-floats.html` e
-`layout-multicol.html` quando reformatados.
-
 ### Limites da escrita vertical
 
 Imagens, fundos com imagem ou gradiente, `border-image` e sombras dentro do
@@ -447,49 +490,46 @@ features `vert`/`vrt2`; `text-combine-upright: digits` não existe;
 `overflow` e rolagem não trocam de eixo; tabelas e controles só giram; a
 tabela sobreposta copia os estilos da subárvore a cada frame.
 
-### Margens negativas no collapsing entre irmãos
-
-- **O que é:** o collapsing usa `max` só quando as duas margens são ≥ 0; com
-  qualquer lado negativo o par soma, em vez do algoritmo do CSS 2.1 §8.3.1.
-- **Quando revisitar:** quando um caso real mostrar o gap errado.
-- **Toca:** `src/layout/tbox_layout_flow.c`.
-
-### Posição estática de `absolute`/`fixed`
-
-- **O que é:** com os dois lados de um eixo em `auto` (ou no caso circular
-  `top: auto` + `bottom` + `height: auto`), a caixa vai para a origem do
-  containing block, não para "onde estaria se fosse `static`".
-- **Toca:** `tbox_layout_resolve_absolute_edge` em `tbox_layout_geometry.c`.
-
 ### Algoritmo CSS 2.1 §10.3.7 completo
 
 - **O que é:** `left`+`right` esticam a caixa, e sem um dos dois a largura
   `auto` é shrink-to-fit, limitada ao espaço depois do deslocamento. O resto
-  do sistema de equações não está implementado: margens `auto` centrando a
-  caixa e `right` contra a posição estática.
-- **Quando revisitar:** um diálogo centrado por `margin: auto` com
-  `left: 0; right: 0`.
+  do sistema de equações já distribui margens auto e respeita direção do
+  containing block. Âncoras estáticas e shrink-to-fit do bloco comum já usam
+  a distância disponível. Faltam a integração completa com dimensionamento
+  intrínseco percentual dos descendentes e caminhos de imagem/aspect-ratio.
+- **Quando revisitar:** ao ampliar os modelos intrínsecos/especializados.
 
-### Bloco dentro de um elemento inline
+### Fragmentos inline ao redor de blocos
 
-- **O que é:** um `display: block` dentro de um elemento inline
-  (`<p>x <span><div>y</div></span> z</p>`) é achatado em linha, em vez de
-  dividir o inline em volta (CSS 2.1 §9.2.1.1). Um bloco filho direto de
-  `<p>`/`<li>`/`<td>`… já funciona; `<button>` e `<pre>` ainda ignoram
-  filhos de bloco.
-- **Toca:** `tbox_layout_collect_words_in` (`inside_inline`) e
-  `tbox_layout_inline_run_end`.
+- **Entregue:** divisão dos inlines, fluxo/margens comuns, cópias privadas
+  de ligação e restauração da identidade original nas caixas, incluindo
+  button/pre. O DOM permanece intacto.
+- **Restante:** decoração/posicionamento relativo dos fragmentos inline
+  complexos. Árvores mistas grandes têm cópias extras na arena do frame e
+  buscas lineares nas tabelas sobrepostas; medir antes de otimizar.
+- **Toca:** `tbox_layout_inline_split.c`, fluxo e pintura de fragmentos.
 
 ### Camadas entre folhas diferentes
 
-- **O que é:** a ordem das camadas (`@layer`) é calculada por folha. O CSS
-  passado pela aplicação e o CSS do documento (`<style>`/`<link>`, que são
-  concatenados) não compartilham nomes: `@layer base` em cada um são duas
-  camadas, comparadas pela posição numérica dentro de cada folha.
-- **Quando revisitar:** quando a aplicação e o documento precisarem
-  combinar camadas de mesmo nome.
-- **Toca:** `tbox_css_parser_run` (ranqueamento) e a montagem das folhas
-  em `tbox_context_open_with_options`.
+- **Resolvido em 2026-12-03:** união por origem e ordem de fontes, inclusive
+  nomes/hierarquias compartilhados, declarações vazias e camadas anônimas
+  distintas. Mapas efetivos preservam os ranks locais das folhas reutilizáveis.
+  O pipeline prepara uma vez por resolução de árvore; consultas avulsas usam
+  sua arena temporária.
+- **Complemento resolvido em 2026-12-03:** menções repetidas preservam
+  condições globais e a ordem é reconstruída para o viewport/preferências,
+  inclusive em uma única folha. Consultas por elemento (`@container`)
+  participam globalmente mesmo sem casar; media externo continua valendo.
+  `@supports` falso é descartado no parse.
+- **Complemento de rollback em 2026-12-03:** histórico privado recupera
+  origens/camadas, important e inline; a projeção cobre os campos do
+  catálogo de keywords, shorthands/all, aliases por escrita e fallback var.
+- **Restante:** completar o catálogo de campos das famílias ainda parciais
+  (por exemplo zoom e longhands de listas de animação), conteúdo gerado e
+  valores de keyframes. O caminho de rollback não compartilha estilo;
+  medir antes de adicionar cache persistente.
+- **Toca:** `tbox_css_layers.c`, metadados do parser e keywords de estilo.
 
 ### Estilo das caixas anônimas copiado campo a campo
 
@@ -503,25 +543,36 @@ tabela sobreposta copia os estilos da subárvore a cada frame.
 
 ### Fallback de fonte por glifo
 
-- **O que é:** a lista de `font-family` escolhe uma face por run. Um glifo
-  que falta nela não é procurado no próximo nome nem no Fontconfig.
-- **Quando revisitar:** texto misturando escritas (latim com CJK ou emoji)
-  numa família que só cobre uma delas.
-- **Toca:** `tbox_font_face_cache_get_shaped` e o shaping por run.
+- **Núcleo resolvido (2026-12-03):** seleção por grafema entre famílias,
+  fallback instalado com charset, formato 14, decomposição em fontes
+  diferentes quando nenhuma cobre o cluster inteiro e face por glifo.
+  Medição, controles, raster, tinta e damage usam o mesmo resultado.
+  Dados/resultado pertencem ao cache; geração invalida runs e matching.
+- **Complementos de fontes:** normalização canônica, verificação de shaping
+  obrigatório por script, unicode-range, métricas normais/size-adjust por
+  fallback, bitmap/color/coleções. Shaping entre estilos é a pendência
+  própria, mesmo quando o mapa de grafemas já preserva suas fronteiras.
+- **Toca:** `tbox_font_face_cache.c`, `tbox_font_fallback.c`, shapers,
+  linha tipográfica e raster.
 
 ### Layout automático de tabela aproximado
+
+O colapso de tabelas vazias em quirks segue o critério de Quirks §3.10,
+com caption como impedimento e padding preservado. O Firefox medido oculta
+também essas áreas. O fixture html-quirks-empty-tables registra a divergência;
+interoperabilidade desses casos continua pendente.
 
 - **O que é:** as colunas usam min/max-content e `%`/px na ordem dos
   navegadores, mas não reproduzem cada regra de distribuição. Células que
   abrangem colunas dividem o excesso igualmente. `min-width` em célula é
-  respeitado, enquanto o Firefox o ignora. Tabelas sem espaçamento nem
-  outros recursos ainda passam pelo caminho simples
-  (`tbox_layout_table.c`), sem shrink-to-fit. `min-width` na própria
-  `<table>` é ignorado, e um elemento com `display: table` ocupa a largura
-  toda em vez de encolher até o conteúdo; o Firefox respeita os dois
-  (visto em 2026-10-24, ao montar `example/table_demo.c`).
-- **Quando revisitar:** uma tabela real com larguras visivelmente diferentes
-  das do navegador, ou para unificar os dois caminhos.
+  respeitado. Tabelas sem espaçamento nem
+  outros recursos usam agora a mesma grade, com shrink-to-fit e min-width
+  da própria tabela. `display: table` e os papéis CSS internos já usam a
+  grade fora das tags HTML, incluindo wrappers anônimos. Ainda faltam
+  detalhes de distribuição/fragmentação. Blockification e overrides de
+  display nativos estão integrados ao Style e precedem a normalização.
+- **Quando revisitar:** no complemento da etapa 5 e ao medir tabelas reais
+  com larguras ou fragmentação diferentes das do navegador.
 - **Toca:** `src/layout/tbox_layout_table_grid.c`, `tbox_layout_table.c`.
 
 ### Padrão de `dashed` medido no Firefox
@@ -544,27 +595,40 @@ tabela sobreposta copia os estilos da subárvore a cada frame.
 - **Toca:** `src/layout/tbox_layout_textarea.c`,
   `src/context/tbox_context_textarea.c`.
 
-### Containing block de ancestral posicionado com `height: auto`
+### Finalização de containing blocks especializados
 
-- **O que é:** o `padding_box` passado como containing block aos descendentes
-  `absolute`/`fixed` é calculado antes dos filhos de fluxo, quando a altura
-  final ainda não é conhecida. Um descendente ancorado por `bottom` vê um
-  containing block mais baixo que o real.
-- **Por que importa:** caso comum (card de altura variável com badge no canto
-  inferior).
-- **Quando revisitar:** exigiria uma segunda passada (fluxo primeiro, fora de
-  fluxo depois).
-- **Toca:** `tbox_layout_build_element` (`context_for_children.nearest_ancestor`).
+- **O que é:** o fluxo de bloco comum finaliza dependências verticais de
+  absolutos/fixos de cima para baixo com padding boxes reais, inclusive
+  tabelas e referências externas após centralização. Áreas de Grid,
+  alinhamento de Flex e referenciais verticais ainda usam caminhos
+  especializados e precisam integrar essa finalização. A reconstrução
+  mantém caixas antigas na arena até o reset; cadeias de absolutos podem
+  recomputar subárvores mais de uma vez.
+- **Quando revisitar:** etapas 6/8;
+  medir antes de introduzir armazenamento persistente de caixas diferidas.
+- **Toca:** `tbox_layout_positioned.c`, layout especializado e arenas.
 
 ### Tabela de propriedades do `@supports`
 
-- **O que é:** `tbox_css_supports.c` tem a própria lista de propriedades e funcões 
-  suportadas, uma cópia da [referência](../referencia/css-suportado.md); a
-  Style não tem um registro que o parser (camada de baixo) possa consultar.
-  Uma propriedade nova que não entrar nessa lista responde falso.
-- **Quando revisitar:** se as duas listas divergirem na prática, ou quando
-  a Style ganhar um registro de propriedades.
-- **Toca:** `src/css_parser/tbox_css_supports.c`.
+- **O que é:** validação básica/especializada já é compartilhada entre
+  supports, cascata e substituição de variáveis. A lista de nomes conhecidos
+  ainda é própria de supports; famílias sem parser de validação completo
+  podem aceitar valores que não produzem efeito. Rejeitar apenas um nome
+  desconhecido não garante suporte à gramática completa.
+- **Quando revisitar:** em cada família do roadmap, ampliando o validador
+  compartilhado e seus casos positivos/negativos. O catálogo de funções
+  separa esses limites de funcionalidades entregues.
+- **Toca:** `src/css_parser/tbox_css_supports.c`, `src/style/`.
+
+### Limites de variáveis CSS
+
+- **O que é:** substituição por tokens, valores vazios e ciclos entre custom
+  properties estão implementados. Resolução ainda limita a profundidade a
+  16; faltam escapes completos, validação estrutural integral dos fallbacks
+  e ciclos de propriedades registradas com dependências nativas de fonte.
+- **Quando revisitar:** ao ampliar registros e unidades de fonte na etapa 6,
+  preservando mascaramento de valores inválidos e limites contra expansão.
+- **Toca:** `src/style/tbox_style_vars.c`, tokenizer CSS e registros.
 
 ### Keyframes resolvidos uma vez
 
@@ -629,28 +693,48 @@ visual não determina quando cada defeito foi introduzido.
 - **Fundo de inline com `line-height` grande:** fundo e borda de um `span`
   partido ocupam a altura da linha, não a área de conteúdo da fonte
   (`effects-masks-and-reflection`). Toca `tbox_layout_inline.c`.
-- **`vertical-align: middle` em `td`/`th`:** falta na folha UA; o layout de
-  tabela já centraliza (`html-tables-layout`). Toca
-  `src/context/tbox_ua_style.c`.
 - **Conteúdo do `<button>` de tamanho fixo:** fica no canto superior
   esquerdo; o Firefox centraliza nos dois eixos
   (`interaction-cursor-and-pointer`).
-- **Altura da linha com `::marker` maior ou `vertical-align` deslocado:**
-  a caixa de linha não cresce para conter o marcador ampliado
-  (`lists-markers`) nem o inline deslocado por `+6px`/`-0.4em`
-  (`text-spacing`). Toca `tbox_layout_list.c`, `tbox_layout_inline.c`.
+- **Altura da linha com `::marker` maior:** a caixa ainda não cresce para
+  conter o marcador outside ampliado (`lists-markers`). O crescimento por
+  vertical-align e a contribuição do bloco já foram corrigidos. Toca
+  `tbox_layout_list.c`, `tbox_layout_inline.c`.
 - **`font-size-adjust`:** a sans quase não cresce e a serif cresce demais
   em relação ao Firefox (`text-font-size`). Toca `tbox_layout_common.c`.
 
 ## HTML Parser
 
-### Fechamento implícito de `<tr>`/`<td>`/`<th>`/`<option>`
+### Recuperação completa da árvore HTML
 
-- **O que é:** só `<p>` e `<li>` fecham implicitamente. Tabelas e `<select>`
-  escritos à mão costumam omitir esses fechamentos.
-- **Quando revisitar:** um caso real de tabela ou `<select>` com fechamento
-  omitido. Mesmo mecanismo de truncar `open_elements` já usado para `<p>`.
-- **Toca:** `tbox_html_tree_builder_handle_start_tag`.
+- **Resolvido em 2026-12-03:** fechamentos opcionais de linhas, células,
+  grupos de tabela, opções, definições e anotações ruby; inserção de tbody,
+  tr e colgroup em contexto de tabela; RCDATA em title/textarea.
+- **Também resolvido em 2026-12-03:** foster parenting, formatação ativa,
+  adoção, marcadores, modos de documento e fragmentos contextuais. APIs
+  separadas e opção `html_document_mode` preservam o contrato legado.
+- **Também resolvido:** estados escaped/double-escaped de script e NUL no
+  texto bruto/RCDATA, com 22 casos dirigidos de script de `domjs.test`.
+- **Também resolvido:** noscript no head com scripting desabilitado, sem
+  alterar o contrato de fragmentos do modo legado.
+- **Também resolvido:** tokenização de DOCTYPE, classificação dos três
+  modos de compatibilidade e recuperação p/table em quirks, com herança
+  por fragmentos contextuais e consulta pública do modo.
+- **Restante:** recuperação genérica de comentários/atributos e NUL no
+  texto comum; integração completa com namespaces/fragmentos de template.
+  Os dois últimos grupos também tocam as etapas de SVG/DOM e templates.
+- **Também resolvido:** comparação ASCII de id/class em seletores quirks,
+  inclusive no índice de candidatos e nos pseudo-elementos da cascata.
+- **Peculiaridades de quirks ainda ausentes:** cálculo de line boxes/células em quirks
+  e limited-quirks. A ausência do strut nesses dois modos, a altura usada
+  border-box de td/th, o preenchimento horizontal de html/body e a referência
+  percentual através de ancestrais auto em quirks estão implementados.
+  A escolha UA para células auto não resolve percentuais circulares; modos
+  ortogonais e peculiaridades de inline vazio/tabelas ainda são parciais.
+  Não é o box model legado de todos os blocos do IE.
+  Detecção não implica compatibilidade visual com esses
+  documentos; tratar nas etapas de seletores e layout.
+- **Toca:** `src/html_parser/tbox_html_tree_*.c`, `tbox_html_tokenizer.c`.
 
 ### Shaping por palavra e a cada frame
 
@@ -667,17 +751,21 @@ visual não determina quando cada defeito foi introduzido.
 
 ### Segmentação por grafema
 
-- **O que é:** edição de texto, `break-all`/`overflow-wrap`, reticências e
-  máscara de senha trabalham por codepoint. Grafemas de vários codepoints
-  (acento combinante, emoji com modificador ou ZWJ, bandeiras) podem ser
-  partidos.
-- **Por que importa:** backspace num "é" decomposto apaga só o acento; o
-  cursor para no meio de 👨‍👩‍👧.
-- **Quando revisitar:** quando texto de usuário com emoji ou NFD for caso
-  real. Exige tabelas UAX #29 (libgrapheme ou utf8proc como dependência
-  opcional, ou tabela própria gerada).
-- **Toca:** `src/base/tbox_string.c` (um `tbox_grapheme_next/previous`),
-  `src/font/tbox_font_measure.h` (o passo do medidor),
+- **Resolvido por trecho (2026-12-03):** tabelas próprias Unicode 18.0,
+  grafemas estendidos UAX #29 e os 853 casos oficiais. Edição, clique,
+  textarea, quebra de emergência/break-all, mínimo, inicial, reticências
+  e máscara de senha respeitam as fronteiras. Inserção/exclusão normaliza
+  o caret se os vizinhos se unirem.
+- **Contexto entre estilos integrado:** mapas privados por sequência
+  contígua preservam fronteiras em wrapping/min-content, inicial e
+  reticências LTR; não são expostos ponteiros temporários na API de runs.
+- **Pendente:** shaping conjunto através de estilos, tailoring tipográfico
+  e UAX #14 para oportunidades comuns de quebra. Reticências bidi seguem
+  na pendência própria de bidi dos controles.
+  O lookbehind de RI pode percorrer toda uma sequência de indicadores;
+  não há cache persistente de fronteiras nos campos.
+- **Toca:** `src/base/tbox_grapheme.c`,
+  `src/font/tbox_font_measure.h`,
   `src/context/tbox_context_text.c`, `src/context/tbox_context_events.c`,
   `src/layout/tbox_layout_inline.c`, `src/layout/tbox_layout_sizing.c`.
 
@@ -700,14 +788,12 @@ visual não determina quando cada defeito foi introduzido.
 - **Toca:** `include/tbox/style.h`, `src/style/tbox_style.c`,
   `src/layout/tbox_layout_flow.c` (cópia para caixas anônimas).
 
-### Entidades: windows-1252, maiúsculas alternativas, multi-codepoint
+### Entidades HTML — resolvido em 2026-12-03
 
-- **O que é:** referências numéricas em `0x80`–`0x9F` não são remapeadas para
-  Windows-1252; variantes como `&AMP;` não são reconhecidas; as ~12
-  entidades de 2 codepoints ficam como texto literal. O modo legado sem `;`
-  também não existe (decisão, não débito).
-- **Quando revisitar:** só se um caso real depender disso.
-- **Toca:** `src/html_parser/tbox_html_entities.c`.
+Todas as 2.231 grafias WHATWG, dois codepoints, nomes legados sem `;`,
+contexto de atributo e remapeamento C1 são decodificados. Busca binária em
+tabela imutável, com trabalho limitado pelo maior nome. Testes exercitam
+cada grafia e os casos ambíguos de texto/atributos.
 
 ## Controles de formulário
 

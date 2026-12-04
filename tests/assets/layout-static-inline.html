@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Static positions inside lines</title>
+<style>
+body { margin:24px; font:16px/24px sans-serif; }
+h1 { margin:0 0 16px; font-size:24px; }
+.grid { display:grid; grid-template-columns:346px 346px; gap:24px; }
+.sample { padding:12px; border:1px solid #889; }
+.label { margin:0 0 8px; font-size:14px; }
+.line { position:relative; margin:0; padding:8px; border:1px solid #bbc; }
+.anchor { display:inline; position:absolute; width:3px; height:24px; background:#238653; }
+.center { text-align:center; }
+.rtl { direction:rtl; }
+.wrap { width:80px; }
+.block { display:block; }
+.relpiece { display:block; position:relative; left:10px; right:20px; width:80px; height:16px; background:#238653; direction:ltr; }
+</style>
+</head>
+<body>
+<h1>Static positions inside lines</h1>
+<div class="grid">
+<div class="sample"><p class="label">After a collapsed space</p><p class="line">AA <span class="anchor"></span>BB CC</p></div>
+<div class="sample"><p class="label">Without a separating space</p><p class="line">AA<span class="anchor"></span>BB CC</p></div>
+<div class="sample"><p class="label">Centered line</p><p class="line center">AA<span class="anchor"></span></p></div>
+<div class="sample"><p class="label">Right-to-left line</p><p class="line rtl">אב<span class="anchor"></span>גד</p></div>
+<div class="sample"><p class="label">Anchor follows the wrapped line</p><p class="line wrap">AAAA AAAA<span class="anchor"></span> BB</p></div>
+<div class="sample"><p class="label">A block anchor starts after the text</p><p class="line">AA<span class="anchor block"></span>BB</p></div>
+<div class="sample"><p class="label">Relative: left wins in LTR</p><p class="line"><span class="relpiece"></span></p></div>
+<div class="sample"><p class="label">Relative: right wins in RTL</p><p class="line rtl"><span class="relpiece"></span></p></div>
+</div>
+</body>
+</html>

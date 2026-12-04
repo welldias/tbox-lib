@@ -16,12 +16,12 @@
 
 bool tbox_layout_is_password_input(const tbox_html_node *node);
 
-/* The mark drawn for each codepoint: U+2022 when `face` has it, '*'
+/* The mark drawn for each grapheme: U+2022 when `face` has it, '*'
  * otherwise -- as a codepoint and as its UTF-8 text. */
 uint32_t tbox_layout_password_codepoint(const tbox_font_face *face);
 tbox_string_view tbox_layout_password_glyph(const tbox_font_face *face);
 
-/* `text` with every codepoint replaced by the mark, built in `arena`;
+/* `text` with every extended grapheme replaced by the mark, built in `arena`;
  * empty on allocation failure. */
 tbox_string_view tbox_layout_password_mask(tbox_arena *arena, const tbox_font_face *face, tbox_string_view text);
 

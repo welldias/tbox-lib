@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+body { margin:16px; background:white; color:#1e293b; font:14px sans-serif }
+.row { display:flex; align-items:center; margin-bottom:12px; height:70px }
+label { width:230px }
+input, textarea, select { box-sizing:border-box; width:410px; height:36px; border:1px solid #64748b; border-radius:0; padding:4px 8px; background:#e2e8f0; color:#1e293b; font:20px/24px sans-serif; text-align:start }
+textarea { height:68px; resize:none; overflow:hidden }
+.rtl { direction:rtl }
+.auto { unicode-bidi:plaintext }
+</style></head><body>
+<div class="row"><label>LTR: mixed input</label><input value="abc אבג 123 def"></div>
+<div class="row"><label>RTL: mixed input</label><input class="rtl" value="abc אבג 123 def"></div>
+<div class="row"><label>Plaintext: first strong RTL</label><input class="auto" value="אבג abc 123"></div>
+<div class="row"><label>Textarea: mixed paragraphs</label><textarea>abc אבג 123 def
+אבג abc 123</textarea></div>
+<div class="row"><label>RTL: select label</label><select class="rtl"><option>abc אבג 123 def</option></select></div>
+<div class="row"><label>Plaintext: neutral next line</label><textarea class="auto">אבג abc 123
+123 456</textarea></div>
+<div class="row"><label>RTL: empty plaintext line</label><textarea class="rtl auto">abc
+
+</textarea></div>
+</body></html>

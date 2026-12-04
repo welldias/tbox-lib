@@ -34,7 +34,7 @@ const tbox_style *tbox_layout_style_or_default(const tbox_style_table *styles, c
     return style != NULL ? style : &tbox_layout_default_style;
 }
 
-void tbox_layout_translate(tbox_layout_box *box, double dx, double dy) {
+void tbox_layout_translate_box(tbox_layout_box *box, double dx, double dy) {
     if (box->has_transform) { /* the matrix moves with the box */
         double *m = box->transform;
         m[4] += dx - m[0] * dx - m[2] * dy;
@@ -58,8 +58,23 @@ void tbox_layout_translate(tbox_layout_box *box, double dx, double dy) {
         box->column_rules[i].x += dx;
         box->column_rules[i].y += dy;
     }
+}
+
+static void tbox_layout_translate_in(tbox_layout_box *box, double dx, double dy, bool skip_fixed, bool root) {
+    if (skip_fixed && !root && box->style != NULL && box->style->position == TBOX_STYLE_POSITION_FIXED)
+        return;
+    if (box->style != NULL && tbox_style_has_transform(box->style)) skip_fixed = false;
+    tbox_layout_translate_box(box, dx, dy);
     for (tbox_layout_box *child = box->first_child; child != NULL; child = child->next_sibling)
-        tbox_layout_translate(child, dx, dy);
+        tbox_layout_translate_in(child, dx, dy, skip_fixed, false);
+}
+
+void tbox_layout_translate(tbox_layout_box *box, double dx, double dy) {
+    tbox_layout_translate_in(box, dx, dy, false, true);
+}
+
+void tbox_layout_translate_contained(tbox_layout_box *box, double dx, double dy) {
+    tbox_layout_translate_in(box, dx, dy, true, true);
 }
 
 const tbox_font_face *tbox_layout_style_face(tbox_font_face_cache *fonts, const tbox_style *style) {

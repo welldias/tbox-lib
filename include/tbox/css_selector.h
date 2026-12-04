@@ -31,14 +31,19 @@ extern "C" {
  * matches ancestors of the focused node. "link" and "any-link" match
  * a/area/link elements with href (no visited history). "checked" matches a
  * checked input type=checkbox. "lang" uses the nearest ancestor's `lang`
- * attribute when the element has none. Other unsupported
+ * attribute when the element has none. :is()/:where() accept forgiving
+ * complex selector lists; :not() accepts a strict complex list; :has()
+ * accepts strict relative lists (no nested :has or pseudo-elements).
+ * Other unsupported
  * pseudo-classes or pseudo-elements never match. ID and
- * CLASS simple selectors compare case-sensitively (per CSS2.1); TYPE, the
+ * CLASS simple selectors compare case-sensitively except in QUIRKS mode,
+ * where ASCII comparison is case-insensitive; TYPE, the
  * "id"/"class" attribute lookup itself, and ATTRIBUTE names compare
  * case-insensitively (tag/attribute names are already lowercased by
  * tbox_html_parse); ATTRIBUTE and ID values compare byte-exact by default.
  * ATTRIBUTE values with an `i` modifier, and an input's `type` attribute,
- * compare ASCII case-insensitively. */
+ * compare ASCII case-insensitively. :visited is valid and always false
+ * because there is no visited history. */
 
 /* Opaque: owns the arena backing the compiled selector-group's AST. */
 typedef struct tbox_css_selector_query tbox_css_selector_query;

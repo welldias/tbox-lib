@@ -1,4 +1,5 @@
 #include <tbox/font.h>
+#include "base/tbox_grapheme.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -13,6 +14,7 @@
 
 #include "base/tbox_string.h"
 #include "tbox_font_face_internal.h"
+#include "tbox_font_fallback.h"
 #include "tbox_font_measure.h"
 
 /* One process-wide FT_Library, initialized lazily on first use. tbox has no
@@ -78,6 +80,8 @@ tbox_font_face *tbox_font_face_load_borrowed(const void *font_data, size_t size,
         return NULL;
     }
 
+    *face = (tbox_font_face){0};
+    face->size_px = size_px;
     face->options           = (tbox_font_shaping_options){0};
     face->ft_face           = ft_face;
     face->stroke_glyph      = NULL;
@@ -104,8 +108,10 @@ static void tbox_font_run_cache_clear(tbox_font_face *face);
 
 void tbox_font_face_set_kerning(tbox_font_face *face, bool kerning) {
     if (face != NULL) {
-        if (face->kerning_requested != kerning)
+        if (face->kerning_requested != kerning) {
             tbox_font_run_cache_clear(face); /* the cached runs used the old kerning */
+            tbox_font_fallback_clear(face);
+        }
         face->kerning_requested = kerning;
         face->kerning           = kerning && FT_HAS_KERNING(face->ft_face);
     }
@@ -129,6 +135,7 @@ void tbox_font_face_destroy(tbox_font_face *face) {
     /* The shaper and FT_Done_Face must run first: they stop reading
      * font_data only once they return. */
     tbox_font_run_cache_clear(face);
+    tbox_font_fallback_clear(face);
     free(face->runs);
     for (size_t i = 0; i < face->advance_page_count; i++)
         free(face->advance_pages[i]);
@@ -281,10 +288,10 @@ static void tbox_font_orient(const tbox_font_face *face, tbox_string_view text, 
 
 /* tbox_font_shaper_run plus the vertical orientation: a vertical face
  * needs every glyph, even when the caller only wants the width. */
-static size_t tbox_font_run_uncached(tbox_font_face *face, tbox_string_view text, double letter_spacing, tbox_font_direction direction, tbox_glyph *out, size_t capacity, double *out_width) {
+size_t tbox_font_run_raw(tbox_font_face *face, tbox_string_view text, double letter_spacing, tbox_font_direction direction, tbox_glyph *out, size_t capacity, double *out_width, bool fragment) {
     if (face->options.vertical_frame == TBOX_FONT_VERTICAL_NONE)
-        return tbox_font_shaper_run(face, text, letter_spacing, direction, out, capacity, out_width);
-    size_t count = tbox_font_shaper_run(face, text, letter_spacing, direction, out, capacity, out_width);
+        return tbox_font_shaper_run(face, text, letter_spacing, direction, out, capacity, out_width, fragment);
+    size_t count = tbox_font_shaper_run(face, text, letter_spacing, direction, out, capacity, out_width, fragment);
     if (count <= capacity) {
         tbox_font_orient(face, text, letter_spacing, out, count, out_width);
         return count;
@@ -292,7 +299,7 @@ static size_t tbox_font_run_uncached(tbox_font_face *face, tbox_string_view text
     tbox_glyph *all = malloc(count * sizeof(*all));
     if (all == NULL)
         return count;
-    tbox_font_shaper_run(face, text, letter_spacing, direction, all, count, out_width);
+    tbox_font_shaper_run(face, text, letter_spacing, direction, all, count, out_width, fragment);
     tbox_font_orient(face, text, letter_spacing, all, count, out_width);
     if (capacity > 0)
         memcpy(out, all, capacity * sizeof(*all));
@@ -401,8 +408,14 @@ static void tbox_font_run_cache_make_room(tbox_font_face *face) {
 
 /* tbox_font_run_uncached through the face's run cache. */
 static size_t tbox_font_run(tbox_font_face *face, tbox_string_view text, double letter_spacing, tbox_font_direction direction, tbox_glyph *out, size_t capacity, double *out_width) {
+    unsigned generation = tbox_font_cache_generation(face->owner);
+    if (face->fallback_generation != generation) {
+        tbox_font_run_cache_clear(face);
+        tbox_font_fallback_clear(face);
+        face->fallback_generation = generation;
+    }
     if (text.size == 0 || text.size > TBOX_FONT_RUN_CACHE_MAX_TEXT)
-        return tbox_font_run_uncached(face, text, letter_spacing, direction, out, capacity, out_width);
+        return tbox_font_fallback_run(face, text, letter_spacing, direction, out, capacity, out_width);
     if (letter_spacing == 0.0)
         letter_spacing = 0.0; /* -0.0 hashes like 0.0 */
     uint64_t hash              = tbox_font_run_hash(text, letter_spacing, direction);
@@ -415,7 +428,7 @@ static size_t tbox_font_run(tbox_font_face *face, tbox_string_view text, double 
         return entry->count;
     }
     double width;
-    size_t count = tbox_font_run_uncached(face, text, letter_spacing, direction, out, capacity, &width);
+    size_t count = tbox_font_fallback_run(face, text, letter_spacing, direction, out, capacity, &width);
     *out_width   = width;
     if (entry == NULL || (capacity > 0 && count > capacity))
         return count; /* the caller asks again with room for every glyph */
@@ -512,10 +525,10 @@ static tbox_glyph *tbox_font_shape_malloc(const tbox_font_face *face, tbox_strin
 /* prefix[i] = the width of the first i codepoints of `text` within its
  * shaping: each cluster's advance is split evenly among its codepoints,
  * the last one taking the exact remainder. */
-static void tbox_text_measurer_fill(tbox_text_measurer *measurer, const tbox_font_face *face, double letter_spacing, tbox_string_view text) {
+static void tbox_text_measurer_fill(tbox_text_measurer *measurer, const tbox_font_face *face, double letter_spacing, tbox_string_view text, tbox_font_direction direction) {
     size_t glyph_count;
     double total;
-    tbox_glyph *glyphs = tbox_font_shape_malloc(face, text, letter_spacing, TBOX_FONT_DIRECTION_AUTO, &glyph_count, &total);
+    tbox_glyph *glyphs = tbox_font_shape_malloc(face, text, letter_spacing, direction, &glyph_count, &total);
     double *cluster_width = text.size > 0 ? calloc(text.size, sizeof(*cluster_width)) : NULL;
     bool *cluster_start   = text.size > 0 ? calloc(text.size, sizeof(*cluster_start)) : NULL;
     measurer->prefix      = malloc((measurer->count + 1) * sizeof(*measurer->prefix));
@@ -555,7 +568,13 @@ static void tbox_text_measurer_fill(tbox_text_measurer *measurer, const tbox_fon
 }
 
 void tbox_text_measurer_init(tbox_text_measurer *measurer, const tbox_font_face *face, double letter_spacing, const char *data, size_t length) {
-    tbox_text_measurer_init_masked(measurer, face, letter_spacing, data, length, 0);
+    tbox_text_measurer_init_direction(measurer, face, letter_spacing, data, length, TBOX_FONT_DIRECTION_AUTO);
+}
+
+void tbox_text_measurer_init_direction(tbox_text_measurer *measurer, const tbox_font_face *face, double letter_spacing, const char *data, size_t length, tbox_font_direction direction) {
+    *measurer = (tbox_text_measurer){ .data = data, .length = length };
+    measurer->count = tbox_string_view_codepoint_count(tbox_string_view_make(data, length));
+    if (face != NULL) tbox_text_measurer_fill(measurer, face, letter_spacing, tbox_string_view_make(data, length), direction);
 }
 
 void tbox_text_measurer_init_masked(tbox_text_measurer *measurer, const tbox_font_face *face, double letter_spacing, const char *data, size_t length, uint32_t substitute) {
@@ -564,18 +583,38 @@ void tbox_text_measurer_init_masked(tbox_text_measurer *measurer, const tbox_fon
     if (face == NULL)
         return;
     if (substitute == 0) {
-        tbox_text_measurer_fill(measurer, face, letter_spacing, tbox_string_view_make(data, length));
+        tbox_text_measurer_fill(measurer, face, letter_spacing, tbox_string_view_make(data, length), TBOX_FONT_DIRECTION_AUTO);
         return;
     }
-    /* The mask: one `substitute` per codepoint of `data`. */
+    /* Shape one mask per grapheme, then map its prefix widths back to the
+     * original codepoint indices. No offset ever refers to mask bytes. */
+    size_t graphemes = tbox_grapheme_count(data, length);
     char unit[4];
     size_t unit_size = tbox_utf8_encode(unit, sizeof(unit), substitute);
-    char *mask       = unit_size > 0 && measurer->count <= SIZE_MAX / unit_size ? malloc(measurer->count * unit_size + 1) : NULL;
+    char *mask       = unit_size > 0 && graphemes < SIZE_MAX / unit_size ? malloc(graphemes * unit_size + 1) : NULL;
     if (mask == NULL)
         return;
-    for (size_t i = 0; i < measurer->count; i++)
+    for (size_t i = 0; i < graphemes; i++)
         memcpy(mask + i * unit_size, unit, unit_size);
-    tbox_text_measurer_fill(measurer, face, letter_spacing, tbox_string_view_make(mask, measurer->count * unit_size));
+    tbox_text_measurer masked;
+    tbox_text_measurer_init(&masked, face, letter_spacing, mask, graphemes * unit_size);
+    if (masked.prefix != NULL && measurer->count < SIZE_MAX / sizeof(*measurer->prefix) - 1)
+        measurer->prefix = malloc((measurer->count + 1) * sizeof(*measurer->prefix));
+    if (measurer->prefix != NULL) {
+        measurer->prefix[0] = 0;
+        size_t index = 0, grapheme = 0;
+        for (size_t at = 0; at < length;) {
+            size_t end = tbox_grapheme_next(data, length, at), first = index;
+            size_t members = tbox_string_view_codepoint_count(tbox_string_view_make(data + at, end - at));
+            double before = masked.prefix[grapheme], after = masked.prefix[grapheme + 1];
+            for (size_t k = 1; k <= members; k++)
+                measurer->prefix[first + k] = k == members ? after : before + (after - before) * (double)k / (double)members;
+            index += members;
+            grapheme++;
+            at = end;
+        }
+    }
+    tbox_text_measurer_finish(&masked);
     free(mask);
 }
 
@@ -590,6 +629,12 @@ size_t tbox_text_measurer_step(tbox_text_measurer *measurer) {
 
 double tbox_text_measurer_total(const tbox_text_measurer *measurer) {
     return measurer->prefix != NULL ? measurer->prefix[measurer->count] : 0.0;
+}
+
+size_t tbox_text_measurer_step_grapheme(tbox_text_measurer *measurer) {
+    size_t end = tbox_grapheme_next(measurer->data, measurer->length, measurer->at);
+    while (measurer->at < end) tbox_text_measurer_step(measurer);
+    return measurer->at;
 }
 
 void tbox_text_measurer_finish(tbox_text_measurer *measurer) {
@@ -674,9 +719,10 @@ tbox_font_glyph_bitmap tbox_font_rasterize_glyph(tbox_font_face *face, uint32_t 
 bool tbox_font_run_ink_bounds(const tbox_font_face *face, const tbox_glyph *glyphs, size_t count, double *top, double *bottom) {
     bool found = false;
     for (size_t i = 0; face != NULL && glyphs != NULL && i < count; i++) {
-        if (FT_Load_Glyph(face->ft_face, (FT_UInt)glyphs[i].id, FT_LOAD_DEFAULT) != 0)
+        const tbox_font_face *glyph_face = glyphs[i].font != NULL ? glyphs[i].font : face;
+        if (FT_Load_Glyph(glyph_face->ft_face, (FT_UInt)glyphs[i].id, FT_LOAD_DEFAULT) != 0)
             continue;
-        const FT_Glyph_Metrics *metrics = &face->ft_face->glyph->metrics;
+        const FT_Glyph_Metrics *metrics = &glyph_face->ft_face->glyph->metrics;
         if (metrics->height <= 0 || metrics->width <= 0)
             continue;
         double y0 = glyphs[i].y - metrics->horiBearingY / 64.0;

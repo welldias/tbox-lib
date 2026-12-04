@@ -14,6 +14,7 @@ int tbox_test_vector_run(void);
 int tbox_test_string_run(void);
 int tbox_test_number_run(void);
 int tbox_test_bidi_run(void);
+int tbox_test_grapheme_run(void);
 int tbox_test_debug_run(void);
 int tbox_test_html_parser_tokenizer_run(void);
 int tbox_test_html_parser_tree_run(void);
@@ -41,6 +42,7 @@ static const tbox_test_group tbox_test_groups[] = {
     { "string",                    tbox_test_string_run                    },
     { "number",                    tbox_test_number_run                    },
     { "bidi",                      tbox_test_bidi_run                      },
+    { "grapheme",                  tbox_test_grapheme_run                  },
     { "debug",                     tbox_test_debug_run                     },
     { "html_parser_tokenizer",     tbox_test_html_parser_tokenizer_run     },
     { "html_parser_tree",          tbox_test_html_parser_tree_run          },

@@ -205,6 +205,12 @@ tbox_string_view tbox_string_copy_lower_ascii(tbox_arena *arena, tbox_string_vie
     return tbox_string_builder_finish(&builder);
 }
 
+int tbox_string_view_compare(tbox_string_view a, tbox_string_view b) {
+    size_t common = a.size < b.size ? a.size : b.size;
+    int order = common != 0 ? memcmp(a.data, b.data, common) : 0;
+    return order != 0 ? order : a.size < b.size ? -1 : a.size > b.size ? 1 : 0;
+}
+
 bool tbox_string_view_equal_ascii_ci(tbox_string_view a, tbox_string_view b) {
     if (a.size != b.size) {
         return false;

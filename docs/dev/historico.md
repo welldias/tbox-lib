@@ -18,6 +18,604 @@ Cada versão foi uma "fatia vertical": um critério de pronto ponta a ponta,
 validado com `example/tbox_app_demo.html` e, a partir da v7, com screenshot
 headless.
 
+## Após v20 — text-align-last lógico (2026-12-04)
+
+start/end deixam de ser aliases físicos de left/right. Valores são
+acrescentados ao fim do enum público, conservando herança e números antigos;
+layout usa a direção inline de cada linha, inclusive em plaintext. Matriz
+cobre 48 posições; fixture EQUAL 0,9852. Os 32 grupos CTest passam.
+
+## Após v20 — Edição bidi visual e controles (2026-12-04)
+
+Mapas privados com afinidade unificam shaping, caret, clique, setas e
+seleção de input/textarea horizontais. Seleção descontínua e partes de
+ligaduras recebem fundo/cor recortados; senhas mapeiam somente a máscara.
+Textarea compartilha o parágrafo entre linhas suaves; Up/Down conserva a
+coluna. Select/popup reordenam rótulos, com ícone e recorte RTL. Plaintext
+separa direção inline e nível UBA, inclusive em linhas neutras/vazias.
+Fixture dirigido EQUAL 0,9615; divergência neutra do Firefox documentada.
+32 grupos passam em build normal, ASan/UBSan e sem HarfBuzz; cppcheck
+limpo em 11 unidades. Reticências bidi e demais complementos do pacote 6
+continuam pendentes.
+
+## Após v20 — Dados bidi Unicode 18.0 e conformidade reproduzível (2026-12-03)
+
+Tabelas de classe, espelhamento e brackets passam ao UCD 18.0, com gerador
+e SHA-256 de cinco entradas. Nenhuma regra do resolvedor precisou mudar:
+91.707 casos de caracteres e 770.241 combinações de classes passam, incluindo
+níveis e ordem até L2, em build normal e ASan/UBSan. Ferramenta explícita
+recebe corpora por caminho; amostras licenciadas entram no ctest. Classes
+novas têm regressões próprias. 32 grupos passam, também sem HarfBuzz;
+cppcheck limpo em três unidades. Edição visual dos controles é o próximo
+incremento bidi, separado da atualização dos dados.
+
+## Após v20 — Fallback comum ao shaping e aos controles (2026-12-03)
+
+Matching por cluster entre famílias e charset instalado; cmap 14 e
+Default_Ignorable Unicode 18. Sem fonte para o cluster inteiro, mantém a
+base e procura os caracteres restantes. Glifos identificam a face opcional
+de fallback: medição, caret, bounds, raster e damage a usam. Faces lógicas
+por lista compartilham bytes, com matching limitado por instância e geração
+para invalidar runs/resultados após registro. Query/glyph ampliam structs
+públicas, exigindo recompilação. Fontes OFL derivadas e teste separado de
+Fontconfig: 30 grupos normais, ASan/UBSan e sem HarfBuzz; 28 sem os três
+backends opcionais. Cppcheck limpo em dez unidades e fixture EQUAL no Firefox.
+Complementos avançados de fontes permanecem discriminados no capítulo 9.
+
+## Após v20 — Contexto de grafemas entre estilos (2026-12-03)
+
+Palavras contíguas compartilham mapas UAX #29 privados, sem alterar os
+estilos/DOM. Quebra e min-content acumulam fragmentos do mesmo grafema;
+inicial e reticências LTR preservam a unidade entre runs. Mapas de runs
+só são construídos quando reticências/clamp podem precisar deles e não
+escapam à arena temporária. 29 grupos passam com HarfBuzz, sem HarfBuzz
+e em ASan/UBSan; cppcheck limpo em 39 unidades. Quatro fixtures dirigidos
+conservam EQUAL no Firefox. Shaping através dos estilos continua separado.
+
+## Após v20 — Grafemas estendidos por trecho (2026-12-03)
+
+UAX #29 revisão 49, Unicode 18.0.0, com dados imutáveis, gerador de entradas
+fixadas e corpus oficial licenciado: 853 casos, ida/volta/fronteiras.
+Medidor ganha passo por grafema; controles preservam clusters no clique,
+setas, seleção e exclusão, normalizando o caret após união de vizinhos.
+Quebras/min-content, inicial e reticências preservam clusters; senha usa
+uma marca por grafema. 29 grupos passam no build normal e ASan/UBSan;
+fixture dirigido passa no Firefox. Contexto entre estilos segue em execução.
+
+## Após v20 — Colunas e spans de tabela em RTL (2026-12-03)
+
+Índices/ocupação continuam na ordem lógica e a grade posiciona a primeira
+coluna à direita em RTL. Colspan/colgroup usam bounds físicos; arestas
+colapsadas mapeiam lados e priorizam a célula no início da direção em
+empates equivalentes. Testes de espelhamento auto/fixo, collapse/separate,
+rowspan/colspan, colunas/grupos, cores de borda e hit testing. Fixture RTL
+passa no Firefox; o fixture geral de tabelas conserva suas duas diferenças.
+
+## Após v20 — Display de imagens substituídas (2026-12-03)
+
+Img e input type=image normalizam papéis internos de tabela para inline
+antes da blockification. A imagem conserva seu construtor com display table
+e margem auto; o controle inline conserva caixa própria para hit testing.
+Matriz adicional de 64 estilos, seis pinturas/geometrias e exclusão de
+input-image do mínimo quirks de img. Fixture dirigido passa no Firefox.
+
+## Após v20 — Conversões computadas de display (2026-12-03)
+
+Blockification comum sucede keywords/rollback, cobrindo floats, absolutos,
+fixos, itens Flex/Grid e raiz html. A posição estática conserva o tipo
+anterior, inclusive em bidi. Defaults UA usam os papéis de tabela; display
+explícito impede o fallback pela tag. Campos públicos de metadados ampliam
+tbox_style. Matriz de 162 casos, overrides table/td e fixtures dirigidos.
+Problema anterior de pintura de float sob relativo/z-index auto recebeu
+fixture próprio e segue na etapa 9.
+
+## Após v20 — Wrappers anônimos de tabela (2026-12-03)
+
+Árvore privada do frame agrupa linhas/células/tabelas ausentes e remove
+filhos irrelevantes de colunas sem mudar o DOM original. Estilos anônimos
+herdam pelo resolvedor comum; índices locais conservam consultas e
+restauração de identidade. Caixas sintéticas expõem node=NULL. Testes
+cobrem espaços, display:none, fragmento raiz, pseudo-elementos, foco,
+hit testing e repetição de frames. Descendentes de colunas não recebem foco.
+Fixture de seis painéis e regressões dirigidas passam no Firefox.
+
+## Após v20 — Papéis CSS de tabela (2026-12-03)
+
+Display table/inline-table e os oito papéis internos compartilham a grade
+das tabelas HTML, com classificação pelo estilo e fallback legado. Enum
+público ampliado ao fim, sem renumerar valores anteriores. Inline-table
+usa a baseline da primeira linha e captions não fornecem essa referência.
+Testes com hierarquias explícitas nativas/genéricas, DOM preservado,
+colspan ignorado em div, validação supports/cascata e fixture de seis painéis.
+Wrappers anônimos e blockification permanecem como próximos complementos.
+
+## Após v20 — Fragmentos inline vazios (2026-12-03)
+
+Inlines vazios com extremidades horizontais conservam largura, line-height
+e identidade de estilo, incluindo medidas intrínsecas e reordenação bidi.
+Quirks/limited-quirks não recebem contribuição de altura de margem isolada;
+borda/padding horizontal mantêm a contribuição. Matriz de 126 alturas e
+seis geometrias LTR/RTL, mais fixtures standards/quirks. Diferença observada
+do Firefox em margem isolada documentada como interoperabilidade pendente.
+
+## Após v20 — Larguras preferidas e nowrap de células (2026-12-03)
+
+Width de célula no algoritmo automático pode encolher até min-content,
+mantendo min-width e as colunas de layout fixo. Td/th nowrap com width de
+comprimento não zero conserva o mínimo especial de quirks. Hints de
+nowrap/width/height respeitam CSS explícito, dimensões lógicas e keywords;
+width HTML de comprimento troca o hint nowrap por normal em quirks.
+Matrizes nos três modos e dois fixtures de largura preferida.
+
+## Após v20 — Imagens em células auto quirks (2026-12-03)
+
+Min-content elimina oportunidades ao redor de imagens inline apenas no
+contexto da célula auto quirks. A quebra final continua normal e BR/WBR
+permanecem explícitos. Fronteiras de atômicos são identificadas também na
+medição sem construir caixas. Matriz de 24 casos e fixture dirigido.
+
+## Após v20 — Oportunidade de quebra wbr (2026-12-03)
+
+Wbr registra uma oportunidade para o próximo trecho, sem palavra, espaço
+ou hífen. Sozinho/consecutivo não cria altura. Testes cobrem aninhamento,
+nowrap, display:none, espaços e br subsequente. Referências de HTML e fixture
+layout-inline-breaks atualizados.
+
+## Após v20 — Fronteiras de quebra inline (2026-12-03)
+
+Trechos de uma palavra repartida entre nós permanecem juntos; lookahead
+move o trecho indivisível inteiro, inclusive abaixo de floats. Imagens e
+caixas atômicas oferecem quebras ao redor sem criar espaços. Cortes de
+word-break/overflow-wrap marcam suas oportunidades explicitamente.
+Regressões de linhas e fixture layout-inline-breaks.
+
+## Após v20 — Cor padrão de tabela em quirks (2026-12-03)
+
+Resolução da árvore calcula html/body antes da caminhada para fornecer a
+cor padrão das tabelas, inclusive antes/fora de body após mutações. Valores
+explícitos, initial/inherit/unset, var e rollback passam pelos resolvedores
+comuns. A referência é local à chamada, sem keyword público nem estado global.
+Testes com três modos, remoção/reinserção de body e fixture quirks ampliado.
+
+## Após v20 — Barreira de decoração em quirks (2026-12-03)
+
+Decoração dos ancestrais para na tabela em quirks; declarações na própria
+tabela continuam chegando às células. A matriz dos três modos verifica
+underline/overline externos e line-through próprio, sem mudar o helper
+público de propagação. Fixture quirks ampliado.
+
+## Após v20 — Tabela vazia em quirks (2026-12-03)
+
+Tabelas vazias elegíveis usam height zero e não pintam/ocupam bordas em
+quirks, preservando padding, largura e estilo computado. Grupos/caption e
+colgroup com coluna impedem a regra. Matriz dos três modos cobre display:none,
+padding, valor computado e pixels; fixture quirks ampliado.
+
+## Após v20 — Baseline de células (2026-12-03)
+
+As primeiras linhas em fluxo das células definem uma baseline comum por
+linha de tabela, reservando espaço acima/abaixo. Células vazias usam a borda
+inferior do conteúdo e rowspan alinha com a primeira linha abrangida.
+Regressões cobrem fontes/padding distintos, blocos, vazio, rowspan, line_y
+e exclusão de conteúdo absoluto; fixture html-tables-height ampliado.
+
+## Após v20 — Referência percentual em quirks (2026-12-03)
+
+Height percentual em fluxo atravessa ancestrais auto em quirks horizontal.
+O contexto carrega a base separada do containing block normal, inclusive
+em inline-block e imagens; min/max-height e outros modos não recebem a regra.
+Barreiras evitam ciclos em células e containers indefinidos. Matriz dos três
+modos, posicionamento, bordas/padding, percentuais aninhados e fixture próprio.
+
+## Após v20 — Grupos e múltiplos captions (2026-12-03)
+
+Todos os captions visíveis são diagramados no wrapper. A primeira seção
+thead aparece antes das linhas comuns e a primeira tfoot depois; seções
+extras seguem a ordem comum. Registros privados conservam identidade e
+links originais. Testes incluem grupos ocultos e rowspan limitado ao grupo.
+
+## Após v20 — Wrapper de caption (2026-12-03)
+
+Caption fica fora da caixa pintada da grade e contribui para o wrapper no
+fluxo. Seu mínimo intrínseco e a largura externa da tabela orientam o sizing.
+Containing blocks usam a padding box sem caption; absolutos posicionam o
+wrapper completo. Regressões cobrem top/bottom, bordas/padding, mínimo largo,
+fluxo subsequente e descendente ancorado por bottom.
+
+## Após v20 — Altura da grade de tabela (2026-12-03)
+
+Height da tabela dimensiona a grade como mínimo, com px/percentual definido
+e box-sizing. Altura excedente é distribuída antes de posicionar linhas,
+células e rowspans; height/max-height não comprimem o conteúdo da grade.
+Regressões de geometria e fixture html-tables-height, incluindo tabela vazia.
+
+## Após v20 — Grade única e mínimo de tabela (2026-12-03)
+
+Tabelas simples e com seções usam o mesmo algoritmo de colunas; removido o
+dimensionamento duplicado do caminho direto. Encolhimento auto preserva
+min-width da tabela, com percentuais, box-sizing e conflito com max-width.
+Regressões incluem linhas diretas montadas por API do DOM e tbody implícito.
+
+## Após v20 — Áreas e identidade de scroll snap (2026-12-03)
+
+Áreas maiores que o snapport admitem navegação interior, respeitando pontos
+de subáreas. Candidatos fora do outro eixo e posicionados com referência
+externa são descartados. Reencaixe preserva o nó alvo após crescer conteúdo
+anterior e escolhe outro quando ele é removido. Candidatos vivem em scratch;
+testes verificam offsets, subáreas, visibilidade cruzada e mutação do DOM.
+
+## Após v20 — Partes das barras nos dois eixos (2026-12-03)
+
+Min-width da parte dimensiona o polegar horizontal, inclusive percentuais.
+Hover conserva o eixo sob o ponteiro; as duas barras do mesmo nó não mais
+mudam de cor juntas. Regressões verificam geometria, troca de hover e active.
+
+## Após v20 — Recorte de overflow por eixo (2026-12-03)
+
+Clip tem valor próprio e não cria BFC, scrollport ou rolagem programática.
+O valor computado respeita pares visible/clip e a conversão para auto/hidden.
+Clips abertos em um eixo atravessam pintura, composição, damage e hit testing;
+clip_axis explícito na display list preserva retângulos públicos finitos.
+Testes de contexto/raster e fixture layout-overflow-axes.
+
+## Após v20 — Blocos dentro de inline (2026-12-03)
+
+Ancestrais inline são divididos ao redor de blocos em fluxo, inclusive em
+p/button/pre. Ligações privadas no frame e uma tabela sobreposta reutilizam
+os estilos; caixas restauram a identidade original antes de sair do fluxo.
+Margens e posicionados usam o construtor comum, sem mutar DOM. Testes de
+geometria/foco/identidade e fixture layout-inline-block-split.
+
+## Após v20 — Preenchimento de html/body em quirks (2026-12-03)
+
+No referencial horizontal, html auto ocupa pelo menos o viewport menos
+margens; body auto elegível ocupa pelo menos o conteúdo de html menos suas
+margens. A passada precede a finalização dos absolutos. Testes cobrem os três
+modos, bordas/padding/margens, altura explícita, float, absolute e bottom.
+
+## Após v20 — Strut nos modos de compatibilidade (2026-12-03)
+
+Quirks e limited-quirks não criam o strut do bloco; as métricas do conteúdo
+inline definem a linha. O modo vem do documento mesmo em sequências anônimas
+e nas tentativas de balanceamento. Testes distinguem caixas atômicas, texto
+menor e texto direto nos três modos.
+
+## Após v20 — Altura usada de células em quirks (2026-12-03)
+
+No modo quirks, height/min-height/max-height de td/th incluem borda e
+padding. Largura e box-sizing computado não mudam; no-quirks e limited-quirks
+mantêm a regra comum. Indicador local no resolvedor evita cópia de estilo
+por célula. Regressões cobrem os três modos e limites de altura.
+
+## Após v20 — Overflow scroll e foco em hidden (2026-12-03)
+
+scroll deixa de ser alias de auto: barras aparecem sem excesso e o polegar
+preenche o trilho. Hidden admite offsets internos/revelação de foco sem roda
+ou barra. Tabelas virtuais reconhecem scroll como contêiner. Validação de
+overflow/longhands é compartilhada. Clip permanece no caminho legado até o
+incremento de recorte independente por eixo.
+
+## Após v20 — Contexto independente dos itens Grid (2026-12-03)
+
+Itens Grid contêm floats e não colapsam suas margens com descendentes,
+como itens Flex. Testes cobrem altura intrínseca com floats e margens;
+layout-floats passa no comparador e a linha seguinte do fixture de
+scroll/sticky conserva o espaçamento da referência.
+
+## Após v20 — Sticky nos dois eixos (2026-12-03)
+
+Sticky resolve insets horizontais/verticais e amplia a view rectangle
+quando ela fica menor que a border box. Hidden estabelece scrollport;
+limites do containing block não incluem sobra da equação RTL como margem
+declarada. Regressões cobrem RTL, seção menor, hidden e dois insets.
+
+## Após v20 — Snap e overscroll por eixo (2026-12-03)
+
+Snap preserva alinhamentos block/inline e mapeia x/y/block/inline/both,
+inclusive start/end RTL. Offsets, tempos e always são independentes por eixo;
+overscroll físico/lógico controla o encadeamento horizontal. Keywords e
+rollback projetam os novos campos. Gramáticas compartilham validação na
+cascata, após var e supports. Testes de contexto/estilo.
+
+## Após v20 — Rolagem horizontal (2026-12-03)
+
+Estados de animação/offset por eixo, scroll_axes e delta_x no evento de
+entrada/Wayland. Extents horizontais incluem overflow à esquerda em RTL e
+param no recorte aninhado. Barras nos dois eixos, arrasto/clique e foco
+horizontal; tradução mantém runs/line_y/decorações e referências externas.
+Testes de contexto/loop e fixture layout-scroll-horizontal.
+
+## Após v20 — Box-sizing UA de tabelas (2026-12-03)
+
+table recebe border-box na folha UA, incluindo padding/bordas na largura
+declarada. Override content-box e revert seguem a cascata. Regressão de
+contexto verifica as larguras e o fixture de tabelas posicionadas compara
+o padrão com o override do autor.
+
+## Após v20 — Alinhamento UA de tabelas (2026-12-03)
+
+Grupos de tabela usam middle; tr/td/th herdam explicitamente, preservando
+overrides de grupo/linha/célula e revert à origem UA. Linhas diretas de
+table também recebem middle. Alinhamento mantém line_y junto do retângulo
+dos runs. Regressão de contexto cobre default, top, bottom herdado e rollback.
+
+## Após v20 — Margens e posicionados de tabelas (2026-12-03)
+
+Margens horizontais usam a largura efetiva após dimensionar as colunas,
+incluindo auto/percentual, caption, relativo e tabela absoluta ancorada à
+direita. A tradução inclui bordas colapsadas. Finalização posicional aceita
+containing blocks de tabelas e reconstrói seus absolutos, preservando
+referências externas e fixed. Testes e fixture html-tables-positioned.
+
+## Após v20 — Strut e extents de linhas (2026-12-03)
+
+Linhas com conteúdo em fluxo incluem a fonte/line-height do bloco e combinam
+ascendentes/descendentes ao redor da baseline. Caixas atômicas menores não
+encolhem a linha; deslocamentos de vertical-align também podem ampliá-la.
+Linhas só de floats/âncoras continuam vazias. Regressões incluem br em inline
+menor, line-height zero, caixas atômicas e fragmentação do superscript alto.
+O fixture de largura absoluta passa após a correção do espaçamento vertical.
+
+## Após v20 — Shrink-to-fit a partir da âncora estática (2026-12-03)
+
+Um construtor privado compartilhado resolve width auto sem insets usando
+a distância da âncora à borda oposta do containing block. Preserva a âncora
+na finalização de altura e aplica min/max e exterior percentual com a base
+real. Imagens/textarea/aspect-ratio mantêm caminhos próprios. Testes LTR/RTL,
+inline, percentuais e margens negativas; fixture layout-absolute-width.
+
+## Após v20 — Overconstraint relativo por direção (2026-12-03)
+
+Left/right definidos em position relative passam a usar right quando o
+containing block é RTL, inclusive com direction LTR no filho. Deslocamento
+visual não muda a posição dos irmãos. Testes de lados, percentuais e fluxo;
+fixture de âncoras acrescenta comparação LTR/RTL.
+
+## Após v20 — Margens horizontais de blocos (2026-12-03)
+
+Margens auto recebem a sobra após min/max-width, com divisão entre os dois
+lados e zeros no excesso. Overconstraint segue a direção do pai. Itens de
+Flex/Grid, floats, tabelas e inline atômico preservam os algoritmos próprios.
+Regressões LTR/RTL, um/dois autos, excesso e restrições; fixture de margens
+acrescenta centralização e alinhamento RTL.
+
+## Após v20 — Âncoras posicionadas dentro de linhas (2026-12-03)
+
+Marcadores atômicos de tamanho zero preservam a posição de absolutos/fixos
+entre palavras, sem texto, altura ou largura intrínseca. A montagem de runs
+registra âncoras após wrapping/alinhamento/reordenação bidi e cria as caixas
+reais depois. Medição de tabela conserva a presença do marcador para não
+reutilizar um conjunto sem seus posicionados. Testes de contexto cobrem
+visually-hidden em células; fixture layout-static-inline compara os casos.
+
+## Após v20 — Posição estática em fluxo de bloco (2026-12-03)
+
+Absolutos/fixos sem os dois insets de um eixo usam a âncora do pai imediato:
+content box e cursor após os blocos anteriores, com alinhamento RTL e
+margens próprias. Não avançam o fluxo. A passada de altura final preserva
+a âncora, incluindo height percentual e direção oposta no filho. Integração
+com a posição dentro de linhas continua como complemento seguinte.
+
+## Após v20 — Altura final de containing blocks (2026-12-03)
+
+Uma passada antes da pintura reconstrói dependências verticais de
+absolutos/fixos com a padding box final e percorre descendentes depois dos
+ancestrais. Cobre bottom, percentuais de top/height e min/max, inclusive em
+inline intermediário e ancestrais transformados. Grid/Flex/tabelas e frames
+verticais conservam seus caminhos próprios. Testes de geometria e fixture
+layout-absolute-height; memória temporária pertence ao frame.
+
+## Após v20 — Eixos e margens do posicionamento absoluto (2026-12-03)
+
+Equações por eixo distribuem margens auto e resolvem overconstraint pela
+direção do containing block, mesmo com direção oposta no filho. O eixo
+vertical é finalizado após o conteúdo, permitindo bottom com height auto;
+fixed externo não acompanha essa tradução. Testes incluem espaço negativo,
+min/max, viewport, direção oposta e ancoragem de descendentes. Fixture de
+posicionamento ampliado. Altura auto do containing block e posição estática
+continuam como próximas atividades.
+
+## Após v20 — Conjuntos de margens no fluxo de bloco (2026-12-03)
+
+Um resultado privado por chamada propaga extremos antes/depois da caixa,
+permitindo collapsing pai/filho e através de blocos vazios. BFC, bordas,
+padding, linhas, clearance e altura/min-height delimitam a propagação.
+Reposicionamento preserva absolutos ancorados fora da subárvore e refaz
+layout quando a nova posição muda a faixa de floats. Nenhuma struct pública
+cresceu. Testes de conjuntos, sinais, barreiras e ancoragem; fixture ampliado.
+
+## Após v20 — Pares de margens negativas (2026-12-03)
+
+Margens adjacentes combinam a maior positiva e a menor negativa; duas
+negativas não somam os módulos. Testes cobrem sinais, zero e offsets
+relativos, incluindo span colapsado entre os irmãos. 28 grupos CTest passam.
+Fixture layout-margins cobre os três casos de sinais.
+
+## Após v20 — Estilo do espaço entre nós inline (2026-12-03)
+
+O estado local de coleta conserva a medida do primeiro espaço colapsado,
+incluindo letter/word-spacing da origem. Uma caixa atômica posterior não
+troca essa medida pelo próprio estilo. Regressões cobrem ausência/presença
+de espaço, sequências, nós vazios/ocultos, wrapping e max-content.
+
+## Após v20 — Linhas vazias e conteúdo colapsado (2026-12-03)
+
+Conteúdo inline sem palavras não reserva linha nem interrompe collapsing
+entre blocos. Controles/marcadores conservam seu fallback e espaços
+preservados/br continuam criando linhas. Pre vazio e EOF após LF não criam
+linha extra. Descendentes posicionados permanecem na árvore. Regressões de
+geometria em test_flow; html-tree-recovery passa na comparação visual.
+Br entre blocos passa a iniciar linha anônima e br oculto/fora do fluxo não
+contribui. Fixture layout-inline-flow EQUAL (zero falhas locais); 28 grupos
+CTest passam antes do próximo incremento.
+
+## Após v20 — Validação compartilhada e variáveis por tokens (2026-12-03)
+
+Cascata, supports e substituição compartilham validação de valores básicos
+e das famílias especializadas. Valores conhecidos inválidos não vencem a
+cascata; invalidade após var produz unset. Variáveis preservam fronteiras
+de tokens, strings/URLs e valores vazios; o grafo inclui fallbacks não usados
+e invalida ciclos. Projeções temporárias preservam o histórico emprestado
+para rollback de custom properties. Testes de comportamento e fixture de
+supports ampliados; limitações restantes explicitadas no catálogo.
+
+## Após v20 — Unidades de viewport lógico (2026-12-03)
+
+Vi/vb e variantes small/large/dynamic usam os eixos da raiz preservados em
+root_writing_mode; o contexto privado de unidades separa esses eixos dos do
+elemento. Valores iniciais registrados rejeitam dependência de viewport, e
+multiplicações de dimensão que transbordam são rejeitadas. Testes incluem
+raízes/descendentes com escrita oposta e integração no fixture units-lengths.
+A estrutura pública tbox_style cresceu, exigindo recompilação.
+
+## Após v20 — Funções escalares com ângulos (2026-12-03)
+
+Abs/hypot/round/mod/rem preservam o tipo de ângulo; sign produz número.
+Unidades angulares compatíveis são convertidas para graus antes da operação,
+e misturas de tipos continuam inválidas. Testes de tipos e consumidores;
+fixture de trigonometria acrescenta comparação com gradiente literal.
+
+## Após v20 — Projeção de rollback em estilos (2026-12-03)
+
+Shorthands/all e aliases físicos/lógicos usam fronteiras do catálogo de
+campos; fontes e cores são resolvidas antes das dependências. Fallback var
+pode selecionar rollback. Custom properties respeitam caixa e valores
+inválidos bloqueiam ancestrais. Keywords deixam de truncar após 64 itens.
+Defaults UA de blocos semânticos são explícitos, expondo/restaurando a origem
+correta. Regressões de campos e frames; fixture `cascade-rollback`.
+O catálogo de famílias parciais continua sendo ampliado no roadmap.
+
+## Após v20 — Base de rollback da cascata (2026-12-03)
+
+Candidatos de declarações com rollback/var são retidos na arena do resultado.
+`revert` retorna à origem anterior; `revert-layer` usa o limite normal da
+camada, inclusive sob important, com exceção do important inline. Seleção
+por nome tem regressões de origens, camadas, encadeamento e memória inline;
+28 grupos CTest passam. Projeção de shorthands/all/aliases permanece em execução.
+
+## Após v20 — Ordem de camadas condicionais (2026-12-03)
+
+Cada menção de camada retém sua condição global; media inativo deixa de
+fixar a ordem de uma camada que só será estabelecida depois. Mapas por
+viewport/preferência cobrem uma ou várias folhas sem mutar a origem.
+Container continua contribuindo globalmente. Testes incluem reaberturas,
+subcamadas, anônimas, important, pseudo-elementos e redimensionamento
+400→800→400; fixture `cascade-layers-sources` ampliado.
+
+## Após v20 — Scope dentro de estilos (2026-12-03)
+
+`@scope` aninhado passa a interpretar o início no contexto do pai, e o
+limite/corpo em relação à raiz. Declarações diretas têm especificidade zero;
+combinadores iniciais usam `:scope`. Segmentos e contexto são restaurados
+na saída; a raiz não é limite de si mesma. Regressões de cascata e de
+compartilhamento entre frames exercitam `:has()` no início do escopo.
+
+## Após v20 — Camadas compartilhadas entre folhas (2026-12-03)
+
+Folhas preservam a árvore e a primeira ordem de menção de camadas, inclusive
+declarações vazias. União por origem combina nomes/hierarquias e separa
+anônimas. Ranks efetivos ficam em layer_order; folhas/ranks locais não são
+mutados. O pipeline prepara mapas uma vez na arena de frame e consultas
+avulsas usam sua arena temporária. Testes cobrem important, pais/subcamadas,
+origens, ordem de fontes, reutilização e CSS da aplicação com CSS do DOM;
+fixture `cascade-layers-sources`. Estruturas públicas cresceram.
+
+## Após v20 — CSS nesting (2026-12-03)
+
+Regras aninhadas com referências imutáveis de pai em `&`, combinadores
+iniciais/descendência implícita, listas funcionais e grupos condicionais.
+Segmentos de declarações preservam ordem, especificidade e pseudo-elementos
+do seletor original. Especificidade do pai é calculada uma vez; matching
+memoriza referências na chamada, sem globals. Testes incluem DAG com 48
+níveis de `&&`, recuperação de erros e guardas de compartilhamento.
+`@scope` dentro de estilo continua pendente; fixture `cascade-nesting`.
+
+## Após v20 — Id/classe em quirks (2026-12-03)
+
+Matcher compara id/classe sem caixa ASCII apenas em quirks, mantendo
+atributos e APIs DOM exatos. Baldes do índice agrupam id/classe sem caixa
+e o matcher filtra em no-quirks/limited-quirks. Testes cobrem consultas,
+cascata normal/pseudo-elementos, ordem de regras, atributos e Unicode.
+
+## Após v20 — Nth-child com filtro (2026-12-03)
+
+Nth-child/nth-last-child aceitam lista estrita em of, filtram o próprio
+elemento e seus irmãos antes da contagem e somam a maior especificidade do
+filtro. An+B valida espaços e comentários no parse. Testes incluem filtros
+complexos/relacionais, ordem reversa, listas vazias e erros; fixture
+`selectors-nth-filter`.
+
+## Após v20 — Seletores funcionais e especificidade (2026-12-03)
+
+AST com listas em is/where/not/has; is/where descartam ramos inválidos,
+not/has exigem listas válidas e has não aninha. Matching relativo de has
+respeita filhos/irmãos e backtracking; as dependências chegam às guardas
+do compartilhamento. Especificidade usa o maior ramo válido; where pesa
+zero. An+B passa a validar espaços/comentários, sem aceitar `2 n`.
+Testes de parser, matching, cascata, supports e contexto; fixture
+`selectors-functional`. A AST pública cresceu: recompile consumidores.
+
+## Após v20 — Classificação de compatibilidade HTML (2026-12-03)
+
+DOCTYPE guarda PUBLIC/SYSTEM, distinção entre ausente/vazio e force-quirks
+no token; o estado inicial classifica no-quirks, limited-quirks e quirks.
+Nova consulta `tbox_html_document_compat_mode`, herança em fragmentos e
+recuperação p/table conforme o modo. Parser legado conserva no-quirks.
+36 casos de classificação/fragmentos, 854 casos aplicáveis de tokenização
+de DOCTYPE e 116 variantes de identificadores históricos passaram. As
+peculiaridades de CSS/layout permanecem explicitamente parciais.
+
+## Após v20 — Noscript no head (2026-12-03)
+
+Modo próprio de noscript no head para scripting desabilitado: metadados,
+whitespace e comentários ficam no fallback; conteúdo de body fecha o
+noscript/head e é reprocessado. End tag br segue a recuperação HTML. Testes
+de árvore e integração confirmam CSS do fallback e conteúdo visível no body.
+Fixture `html-script-fallback` inclui script inerte com escape duplo.
+
+## Após v20 — Estados de script HTML (2026-12-03)
+
+Tokenizer distingue dados, escape e escape duplo de script, sem executar
+JavaScript. Texto bruto/RCDATA substitui NUL por U+FFFD; tags incompletas
+em EOF são descartadas e atributos em end tags respeitam aspas. Casos de
+regressão cobrem tokenização e as árvores dos modos legado/documento.
+
+## Após v20 — Recuperação da árvore e modos HTML (2026-12-03)
+
+Foster parenting move conteúdo inválido para fora de tabelas, une texto
+adjacente e respeita células/templates. Lista de formatação ativa por
+instância reconstrói tags cruzadas e aplica adoção, marcadores e Noah's Ark.
+Fechamentos órfãos não atravessam escopos de tabela. Novas APIs
+`tbox_html_parse_document` e `tbox_html_parse_fragment` separam documento
+com wrappers implícitos de fragmentos contextuais, sem trocar o contrato
+legado de `tbox_html_parse`. `html_document_mode` nas opções habilita o
+modo de documento em contextos e aplicações, desativado por padrão.
+Testes cobrem topologia, atributos clonados, independência do contexto,
+modos de head/body e 256 entradas malformadas nos dois modos (512 parses). Comparação
+dirigida de 82 casos HTML aplicáveis de WPT sem diferenças de árvore;
+fixture `html-tree-recovery` ainda apresenta uma diferença de layout,
+reproduzida também com árvore explícita válida (ver débito técnico).
+
+## Após v20 — Placeholders de HTML adiado (2026-12-03)
+
+`audio`, `video`, `object`, `embed` e `track` mostram caixas com mensagens
+em inglês, sem reprodução/carregamento e sem pintar filhos. CSS personaliza
+a caixa; DOM e sua revisão permanecem intactos. Teste de integração cobre
+os cinco elementos, ocultação, display alternativo e inclusão inline.
+Fixture `html-unsupported-elements`; roadmap reconciliado com os recursos
+já implementados e com a execução sequencial autorizada pelo mantenedor.
+
+## Após v20 — Fechamentos opcionais, RCDATA e entidades HTML (2026-12-03)
+
+Fechamentos de tabelas, opções, definições e ruby respeitam escopos;
+tbody/tr/colgroup omitidos são inseridos em contexto de tabela. Title e
+textarea usam RCDATA, sem transformar `<` em tags, mas com entidades.
+Entrada normaliza CRLF/CR e BOM inicial. As 2.231 grafias WHATWG, incluindo
+dois codepoints e formas legadas, usam busca binária; atributos preservam
+referências ambíguas. Gerador reproduzível sem rede no build. Testes de
+layout/API de tabelas passam a considerar tbody implícito. Recuperação
+completa e modos de documento permanecem explicitamente pendentes.
+
 ## Após v20 — Tabela virtual: linhas por demanda (2026-10-27)
 
 `tbox_table_virtualize` e companhia (`include/tbox/controls.h`, ver

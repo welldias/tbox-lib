@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Extended grapheme boundaries</title>
+<style>
+*{box-sizing:border-box}body{margin:20px;font:16px Arial;background:#edf1f6;color:#172a42}
+h1{font-size:22px;margin:0 0 14px}.grid{display:grid;grid-template-columns:360px 360px;gap:14px}
+section{height:152px;padding:14px;background:white;border:1px solid #bac8db}
+h2{font-size:14px;margin:0 0 10px;color:#405877}p{margin:0;font-size:30px;line-height:38px}
+.wrap{width:44px;word-break:break-all}.any{width:44px;overflow-wrap:anywhere}
+.ellipsis{width:123px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.initial::first-letter{color:#d33a59;font-size:48px}input,textarea{font:24px Arial;width:250px;padding:4px;border:1px solid #91a3bb;border-radius:0}
+textarea{width:75px;height:91px;resize:none}
+</style>
+<h1>Extended grapheme boundaries</h1>
+<div class="grid">
+<section><h2>Break-all: base and accent stay together</h2><p class="wrap">áááá</p></section>
+<section><h2>Anywhere: stacked marks stay together</h2><p class="any">á̧á̧á̧á̧</p></section>
+<section><h2>Ellipsis preserves the final grapheme</h2><p class="ellipsis">á̧á̧á̧á̧á̧á̧á̧á̧á̧</p></section>
+<section><h2>Initial letter includes its combining mark</h2><p class="initial">Élan</p></section>
+<section><h2>Password: one mark per grapheme</h2><input type="password" value="éá̧öx"></section>
+<section><h2>Textarea wraps complete graphemes</h2><textarea>á̧á̧á̧á̧á̧á̧á̧á̧</textarea></section>
+</div>

@@ -10,10 +10,29 @@ ignorados sem erro — o parser é tolerante.
 
 IMPORTANTE: Implementar apenas elementos HTML que sejam suportado pelo HTML5. Em breve removeremos todos que não são suportados e que foram implementados no passado.
 
+`audio`, `video`, `object`, `embed` e `track` ficam intencionalmente sem
+suporte funcional: mostram a caixa `"<tag> is not supported yet."`, sem
+carregar recursos ou desenhar filhos. Isso não muda seu status abaixo.
+`slot` e `selectedcontent` ainda não têm comportamento próprio.
+
+O parser aceita fechamentos opcionais em tabelas, opções, definições e
+ruby, insere tbody/tr/colgroup em contexto de tabela e trata title/textarea
+como RCDATA. Também recupera formatação cruzada e conteúdo inválido em
+tabelas. Modos de documento e fragmento contextual têm APIs próprias;
+`html_document_mode` habilita o modo de documento no pipeline. Script tem
+estados de escape/escape duplo e noscript segue scripting desabilitado.
+DOCTYPE determina o modo de compatibilidade no parse de documento; isso
+não implementa todas as peculiaridades de CSS/layout de quirks.
+Td/th reconhecem hints nowrap e dimensões width/height não zero, abaixo de
+CSS explícito. A medição de imagens inline em célula auto e o mínimo de
+nowrap com largura de comprimento distinguem quirks dos demais modos.
+Isso não significa conformidade integral do tree builder;
+veja [limites do parser](../07-html-e-css.md#o-documento-html).
+
 | Supported | Tag | Description |
 | --- | --- | --- |
 | X | `<!--...-->` | Defines a comment |
-| X | `<!DOCTYPE>`  | Defines the document type |
+| X* | `<!DOCTYPE>`  | Nome, PUBLIC/SYSTEM e force-quirks classificam o documento; nó público conserva somente o nome |
 | X | `<a>` | Defines a hyperlink |
 | X | `<abbr>` | Defines an abbreviation or an acronym |
 | X | `<acronym>` | Not supported in HTML5. Use `<abbr>` instead. Defines an acronym |
@@ -85,7 +104,7 @@ IMPORTANTE: Implementar apenas elementos HTML que sejam suportado pelo HTML5. Em
 | X* | `<meter>` | Defines a scalar measurement within a known range (a gauge) |
 | X | `<nav>` | Defines navigation links |
 |  | `<noframes>` | Not supported in HTML5. Defines an alternate content for users that do not support frames |
-| X* | `<noscript>` | Defines an alternate content for users that do not support client-side scripts |
+| X* | `<noscript>` | Fallback com scripting desabilitado; modo próprio no head em parse_document/html_document_mode |
 |  | `<object>` | Defines a container for an external application |
 | X | `<ol>` | Defines an ordered list |
 | X* | `<optgroup>` | Defines a group of related options in a drop-down list |
@@ -102,10 +121,12 @@ IMPORTANTE: Implementar apenas elementos HTML que sejam suportado pelo HTML5. Em
 | X* | `<ruby>` | Defines a ruby annotation (for East Asian typography) |
 | X | `<s>` | Defines text that is no longer correct |
 | X | `<samp>` | Defines sample output from a computer program |
-| X* | `<script>` | Defines a client-side script |
+| X* | `<script>` | HTML script data, escaped/double-escaped e NUL; conteúdo inerte, sem execução |
 | X | `<search>` | Defines a search section |
 | X | `<section>` | Defines a section in a document |
 | X | `<select>` | Defines a drop-down list |
+|  | `<selectedcontent>` | Displays a copy of the selected option in a customizable select |
+|  | `<slot>` | Defines an insertion point in a shadow tree |
 | X | `<small>` | Defines smaller text |
 | X* | `<source>` | Selects an image source inside `<picture>`; media resources for `<video>` and `<audio>` are not supported |
 | X | `<span>` | Defines a section in a document |
@@ -120,7 +141,7 @@ IMPORTANTE: Implementar apenas elementos HTML que sejam suportado pelo HTML5. Em
 | X | `<tbody>` | Groups the body content in a table |
 | X | `<td>` | Defines a cell in a table |
 | X | `<template>` | Defines a container for content that should be hidden when the page loads |
-| X | `<textarea>` | Defines a multiline input control (text area), including multiline placeholder |
+| X | `<textarea>` | Defines a multiline input control (text area), including multiline placeholder and horizontal visual bidi editing |
 | X | `<tfoot>` | Groups the footer content in a table |
 | X | `<th>` | Defines a header cell in a table |
 | X | `<thead>` | Groups the header content in a table |
@@ -133,7 +154,7 @@ IMPORTANTE: Implementar apenas elementos HTML que sejam suportado pelo HTML5. Em
 | X | `<ul>` | Defines an unordered list |
 | X | `<var>` | Defines a variable |
 |  | `<video>` | Defines embedded video content |
-| X* | `<wbr>` | Defines a possible line-break |
+| X* | `<wbr>` | Oportunidade explícita sem hífen no fluxo comum; limites de white-space aninhado e Unicode na família de texto |
 
 ## Vocabulário SVG
 

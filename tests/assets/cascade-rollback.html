@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Cascade rollback</title>
+<style>
+body { margin:24px; font:16px sans-serif; color:#24364b; background:#f3f6fa; }
+h1 { margin:0 0 12px; font-size:26px; }
+h2 { font-size:18px; margin:0 0 8px; } p { margin:6px 0; }
+.card { background:white; padding:12px; margin:12px 0; }
+@layer foundation, theme;
+@layer foundation {
+  article { border:3px solid #218358; color:#176c45; font-size:18px; }
+}
+@layer theme {
+  article { border-color:crimson; color:crimson; font-size:12px; }
+  .layer { color:revert-layer; font-size:revert-layer; border-color:revert-layer; }
+  .all { all:revert-layer; }
+  .variable { color:var(--missing, revert-layer); border-color:revert-layer; }
+}
+b { font-weight:normal; } .origin { font-weight:revert; }
+</style></head><body>
+<h1>Cascade rollback</h1>
+<article class="card layer"><h2>Longhands and shorthand components</h2><p>Green text and borders come from the foundation layer.</p></article>
+<article class="card all"><h2>all: revert-layer</h2><p>The theme is removed; the foundation supplies the values.</p></article>
+<article class="card variable"><h2>Rollback through var()</h2><p>A missing variable falls back to revert-layer.</p></article>
+<section class="card"><h2>revert restores the previous origin</h2><p><b class="origin">This text uses the user-agent bold style.</b></p></section>
+</body></html>

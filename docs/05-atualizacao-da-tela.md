@@ -6,6 +6,11 @@
 
 ## Resumo
 
+Recortes de overflow em um eixo preservam clip_axis nas ops. Assinaturas de
+damage incluem esse campo, e bounds intersectam somente o eixo fechado.
+O raster transforma o recorte em região finita antes de pintar ou alocar
+uma camada, conservando a região de amostragem de filtros/transforms.
+
 1. **Você muda o estado; o tbox decide quando desenhar.** A aplicação altera
    o DOM (atributos, texto, nós). A biblioteca observa eventos, tarefas
    postadas e pedidos de redesenho e marca o frame como *sujo*.
@@ -189,7 +194,8 @@ for (cada byte) {
 Entram no hash: tipo e geometria da op (`rect`, `inner_rect`, raios), cor,
 os **bytes** do texto e `letter_spacing`, o `id` e a posição (`x`, `y`) de
 cada glifo do `TEXT_RUN` (a mesma frase justificada com outro espaçamento
-pinta outra coisa), fonte e imagem (pelo ponteiro),
+pinta outra coisa), fonte do run e de cada glifo de fallback, e imagem
+(pelo ponteiro),
 cada campo do gradiente, as 20 entradas da matriz de filtro, e
 `clip`/`rounded_clip`, além de origem, regra e vértices dos recortes
 poligonais (pelo conteúdo, não pelo ponteiro da arena). Os bounds de polígonos

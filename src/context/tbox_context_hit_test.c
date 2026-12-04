@@ -47,9 +47,7 @@ bool tbox_context_in_polygon_clips(const tbox_layout_box *box, double x, double 
 static const tbox_layout_box *tbox_context_hit_test_clipped(const tbox_layout_box *box, double x, double y);
 
 static tbox_rect tbox_context_scrollport(const tbox_layout_box *box) {
-    tbox_rect rect = box->padding_box;
-    rect.width = rect.width > box->scrollbar_gutter ? rect.width - box->scrollbar_gutter : 0.0;
-    return rect;
+    return tbox_render_overflow_clip(box);
 }
 
 /* (x, y) are screen coordinates throughout; each box tests them in its
@@ -63,8 +61,8 @@ static const tbox_layout_box *tbox_context_hit_test_clipped(const tbox_layout_bo
         return NULL;
 
     const tbox_layout_box *last_hit = NULL;
-    if (box->style == NULL || box->style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE ||
-        tbox_context_point_in_rect(tbox_context_scrollport(box), lx, ly)) {
+    if (box->style == NULL || (box->style->overflow_y == TBOX_STYLE_OVERFLOW_Y_VISIBLE && box->style->overflow_x == TBOX_STYLE_OVERFLOW_Y_VISIBLE) ||
+        tbox_render_clip_contains(tbox_context_scrollport(box), lx, ly)) {
         for (const tbox_layout_box *child = box->first_child; child != NULL; child = child->next_sibling) {
             const tbox_layout_box *hit = tbox_context_hit_test_clipped(child, x, y);
             if (hit != NULL) last_hit = hit;
@@ -126,7 +124,7 @@ const tbox_layout_box *tbox_context_hit_test_box(const tbox_layout_box *box, dou
         if (!tbox_context_box_point(entry->box->parent, &px, &py) || !tbox_context_box_point(entry->box, &lx, &ly))
             continue;
         if ((style == NULL || (!style->visibility_hidden && !style->pointer_events_none)) && tbox_context_point_in_rect(entry->box->border_box, lx, ly) &&
-            (!entry->has_clip || tbox_context_point_in_rect(entry->clip, px, py)) &&
+            (!entry->has_clip || tbox_render_clip_contains(entry->clip, px, py)) &&
             tbox_context_in_polygon_clips(entry->box, x, y))
             hit = entry->box;
     }

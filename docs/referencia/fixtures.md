@@ -48,8 +48,24 @@ mostra para onde foi cada um.
 | `html-images` | `<img>` com `width`/`height`, tamanho natural, `alt` de imagem ausente, imagem em link, `float` |
 | `html-picture-and-map` | `<source>` em `<picture>` com `<img>` de fallback; `<map>`/`<area>` retangular, circular e poligonal |
 | `html-base-href` | `<base href>` para CSS e imagens locais (`base-demo/`) |
+| `html-unsupported-elements` | Placeholders intencionais de `audio`, `video`, `object`, `embed` e `track`; diferença esperada em relação a navegadores |
+| `html-optional-tags` | Fechamentos omitidos em tabelas, listas de definição e select; RCDATA de textarea e entidades de dois codepoints |
+| `html-tree-recovery` | Formatação cruzada, reconstrução entre parágrafos e foster parenting de conteúdo inválido em tabelas |
+| `html-script-fallback` | Script com escape duplo inerte, fallback noscript no body e CSS no noscript do head; comparação com navegador exige scripts desabilitados |
 | `html-tables` | tabela básica, bordas colapsadas invisíveis, largura percentual de coluna |
 | `html-tables-layout` | `empty-cells: hide`, `table-layout: fixed`, linha `visibility: collapse`, `max-width`/`min-width`, `rules` |
+| `html-tables-positioned` | Margens auto após medir colunas, min-width auto, tabela relativa/absoluta, referências internas/externas de descendentes posicionados e box-sizing UA/autor |
+| `html-tables-height` | Altura mínima da grade, linhas/rowspan, baseline, caption fora da grade, ordem thead/tfoot, percentual definido, padding e conteúdo maior que height/max-height |
+| `html-tables-captions` | Múltiplos captions, dois acima e dois abaixo da grade; diferença conhecida do Firefox |
+| `html-quirks-height` | Sem DOCTYPE: height percentual atravessa blocos auto, incluindo bordas, relativo, inline-block e barreira absolute; decoração externa para na tabela e sua cor padrão vem de body |
+| `html-quirks-image-cells` | Sem DOCTYPE: min-content de imagens em célula auto, wrappers inline/bloco, largura definida e WBR; usar --document-mode |
+| `html-quirks-nowrap-cells` | Sem DOCTYPE: mínimo quirks com nowrap, hints de largura e preferências de coluna; usar --document-mode |
+| `html-quirks-empty-inline` | Sem DOCTYPE: inlines vazios com margem/padding/borda e altura quirks; diferença medida no Firefox com margem isolada |
+| `html-tables-width-preference` | Mesmo conjunto em standards: width preferido, min-width e max-width da tabela |
+| `html-tables-rtl` | Colunas LTR/RTL, rowspan/colspan, fundos de colgroup, bordas físicas e papéis CSS |
+| `html-quirks-empty-tables` | Sem DOCTYPE: supressão de height/bordas da tabela vazia, padding e impedimento por caption; diferença observada do Firefox |
+| `layout-scroll-horizontal` | Origens LTR/RTL, conteúdo largo, recorte aninhado, texto sem quebra e sticky com dois insets; interação validada em testes de contexto |
+| `layout-inline-block-split` | Blocos dentro de inline, margens, aninhamento com estilo e controle após a divisão |
 | `html-tables-styled` | exemplo de pedidos formatado: `caption`, `thead`/`tbody`/`tfoot`, total com `colspan`, linhas alternadas e hover, alinhamento numérico e status coloridos |
 | `css-style-attribute` | atributo `style`: cor de texto e de fundo, tamanho de fonte |
 
@@ -88,6 +104,8 @@ mostra para onde foi cada um.
 | `text-font-variants` | `font-variant: small-caps`, `font-variant-position`, `font-synthesis` |
 | `text-font-face-and-opentype` | `@font-face` com fonte local (`opentype-sans.ttf`); `tabular-nums`/`proportional-nums`, `oldstyle-nums`, `diagonal-fractions`, `font-variant-ligatures: none`, `font-feature-settings`. Exige HarfBuzz |
 | `text-shaping-latin` | HarfBuzz: ligaduras (e `letter-spacing` desligando-as), kerning com `font-kerning: auto`/`none`, acentos combinantes e marcas empilhadas |
+| `text-graphemes` | Grafemas estendidos: break-all/anywhere, reticências, inicial, máscara de senha e textarea com acentos combinantes |
+| `text-font-fallback` | Subconjunto ASCII força fallback de letras/acentos, input/textarea, variantes de formato 14 e palavra preservada na troca de fonte |
 | `text-shaping-scripts` | HarfBuzz: formas contextuais árabes (ZWNJ), hebraico com niqqud; cursor dentro de ligadura em `<input>`/`<textarea>`. Sem HarfBuzz, "depois" sai igual a "antes" |
 | `text-decoration` | `underline`/`overline`/`line-through`, longhands, cor, estilos (`wavy`, `dashed`, `dotted`, `double`), espessura, `text-underline-position: under` |
 | `text-transform-and-shadow` | `text-transform`, listas de `text-shadow` |
@@ -103,6 +121,8 @@ mostra para onde foi cada um.
 | `text-initial-letter` | `::first-letter` flutuante, `initial-letter` (N/A no Firefox), `hanging-punctuation` |
 | `text-ruby` | `<ruby>`, `<rt>`, `<rp>` |
 | `text-direction` | `direction: rtl` e atributo `dir` (propriedades lógicas, flex, `text-align: start/end`) |
+| `text-align-last` | Start/end lógicos em LTR/RTL/plaintext, incluindo linhas terminadas por br e alinhamento físico explícito |
+| `text-bidi-controls` | Input/textarea/select horizontais com texto misto, RTL/plaintext e direção inline em linha neutra |
 | `text-bidi` | hebraico/árabe com números e latim, espelhamento, `<bdo>`, `<bdi>`, `unicode-bidi` (`isolate`, `plaintext`, `embed`) |
 | `text-vertical-writing` | `vertical-rl`/`vertical-lr`, `text-orientation: upright`, `text-combine-upright`, `sideways-lr`, fluxo ortogonal |
 
@@ -123,6 +143,8 @@ mostra para onde foi cada um.
 | `selectors-structural` | `:nth-child()`, `:nth-of-type()`, `:nth-last-child()`, `:nth-last-of-type()` |
 | `selectors-type-and-only` | `:root`, `:first-of-type`/`:last-of-type`/`:only-of-type`, `:only-child`, `:empty` |
 | `selectors-combinators-and-not` | combinador `~`, `:not()` |
+| `selectors-functional` | `:is()`, `:where()`, listas em `:not()`, `:has()` com filhos/irmãos e especificidade de ramos não casados |
+| `selectors-nth-filter` | `:nth-child(... of ...)` e `:nth-last-child(... of ...)` contam um subconjunto de irmãos |
 | `selectors-attributes-and-lang` | `^=`, `$=`, `*=`, modificadores `i` e `s`, `:lang()` |
 | `selectors-states` | `:required`/`:optional`, `:focus-within`/`:focus-visible`, `:enabled`/`:disabled`, `:link`/`:any-link`, `:hover` em ancestrais |
 
@@ -130,11 +152,14 @@ mostra para onde foi cada um.
 
 | Fixture | Recurso |
 |---|---|
+| `cascade-rollback` | Rollback por origem e camada, componentes de shorthand, all e fallback var |
 | `cascade-keywords` | `inherit`, `initial`, `unset`, `revert`, `all`; texto anônimo herda |
 | `cascade-custom-properties` | custom properties e `var()` (fallback, redefinição), `@property` (`inherits: false`, valor inválido cai no `initial-value`) |
 | `cascade-link-and-import` | `<link rel="stylesheet">`, `@import` aninhado e com media que não casa, `@media` por largura, media features |
 | `cascade-layers` | `@layer` (ordem, subcamadas, anônima, dentro de `@media`, `!important`) e `@import … layer()` |
-| `cascade-supports` | `@supports` (`not`/`and`/`or`, `selector()`, custom property, dentro de `@media`); propriedades aceitas sem efeito (impressão, 3D, `clear`, `overflow-anchor`) |
+| `cascade-layers-sources` | Ordem declarada em CSS externo e reutilizada em outra folha; prioridade normal e important; ordem condicional por media |
+| `cascade-nesting` | `&`, filhos/descendentes implícitos, grupos condicionais e ordem/especificidade de regras aninhadas; scope dentro de estilo, raiz e limite relativo |
+| `cascade-supports` | `@supports` (`not`/`and`/`or`, `selector()`, custom property, dentro de `@media`); validação de dimensões/cores e keywords; propriedades aceitas sem efeito (impressão, 3D, `clear`, `overflow-anchor`) |
 | `cascade-scope-and-namespace` | `@scope` (limite `to`, proximidade, `:scope`), `@namespace` |
 | `cascade-container-queries` | `@container` em contêineres `inline-size`, unidades `cqi`, contêiner nomeado |
 
@@ -142,10 +167,10 @@ mostra para onde foi cada um.
 
 | Fixture | Recurso |
 |---|---|
-| `units-lengths` | `rem`, `ex`, `ch`, `pt`, `pc`, `in`, `cm`, `mm`, `Q`, `vw`/`vh`/`vmin`/`vmax`, `sv*`/`lv*`/`dv*` |
+| `units-lengths` | `rem`, `ex`, `ch`, `pt`, `pc`, `in`, `cm`, `mm`, `Q`, `vw`/`vh`/`vmin`/`vmax`, `sv*`/`lv*`/`dv*`; vi no descendente vertical conserva eixos da raiz |
 | `units-calc-min-max-clamp` | `calc()`, `min()`, `max()`, `clamp()` (inclusive percentuais) |
 | `units-math-functions` | `pow()`/`sqrt()`/`exp()`/`log()`, `hypot()`, `round()`, `mod()`/`rem()`, `abs()`/`sign()`, `pi`/`e`, `opacity` calculada |
-| `units-math-trig` | `sin()`/`cos()`/`tan()`, `asin()`/`acos()`/`atan()`/`atan2()` |
+| `units-math-trig` | `sin()`/`cos()`/`tan()`, `asin()`/`acos()`/`atan()`/`atan2()`; abs/round angulares preservando tipo |
 
 ## Fundos
 
@@ -171,10 +196,23 @@ mostra para onde foi cada um.
 | `layout-grid-areas-and-alignment` | grid: `grid-template-areas`, `grid-auto-flow: column`/`dense`, alinhamento de itens, `auto-fit` |
 | `layout-floats` | `float`, `clear`, `display: flow-root`, `shape-outside: circle()` |
 | `layout-multicol` | `column-count`/`column-width`, `column-rule`, `column-fill`, `column-span`, bloco partido entre colunas |
-| `layout-positioning` | `position: sticky`, `absolute` esticado por `inset`, `relative` |
+| `layout-positioning` | Sticky, absolute esticado, relative, margens auto nos eixos, excesso RTL e bottom intrínseco |
+| `layout-inline-flow` | Linhas vazias/colapsadas, espaços preservados, br entre blocos e estilo do espaço entre caixas inline |
+| `layout-inline-breaks` | Palavra entre estilos, overflow indivisível, quebras ao redor de inline-block, lookahead junto a float e wbr/nowrap |
+| `layout-empty-inline` | Inlines vazios com margens/padding/bordas horizontais, extremidades verticais isoladas e line-height em standards |
+| `layout-css-tables` | Papéis CSS em div/span, grupos reordenados, colunas fixas, captions e baseline da primeira linha de inline-table |
+| `layout-css-table-fixup` | Linhas/células/tabelas anônimas, pais inline, display:none e filhos irrelevantes de colunas |
+| `layout-display-blockification` | Floats/absolutos, itens Flex/Grid, inline-table posicionado e overrides nativos de table/td |
+| `layout-replaced-display` | Img/input-image com table, inline-table e papel interno de célula; dimensões e margens auto |
+| `effects-positioned-floats` | Ordem de pintura de floats sob ancestral estático, relativo com z-index auto e contexto real; pendente na etapa 9 |
+| `layout-margins` | Pares positivos/negativos/mistos, pai/filho, blocos vazios, flow-root, auto horizontal e overconstraint RTL |
+| `layout-absolute-height` | Padding boxes de altura auto, percentuais, transform e posição estática LTR/RTL |
+| `layout-absolute-width` | Shrink-to-fit após âncoras de bloco/inline, LTR/RTL e max-width |
+| `layout-static-inline` | Âncoras entre palavras, espaços, alinhamento, RTL, wrapping e display block |
 | `layout-z-index` | `z-index` e contextos de empilhamento |
 | `layout-overflow` | `overflow-x`, `overflow` com dois valores, `overflow: clip`, `overflow-y: scroll` |
-| `layout-scrollbars` | scrollbar padrão discreto, `scrollbar-width`, `scrollbar-color`, partes `::-tbox-scrollbar-*`, `scrollbar-gutter: stable`. O Firefox só aplica as propriedades padrão |
+| `layout-overflow-axes` | Eixo aberto em visible/clip, recorte duplo, conversão clip/auto e interseção de ancestrais |
+| `layout-scrollbars` | scrollbar padrão discreto, `scrollbar-width`, `scrollbar-color`, partes `::-tbox-scrollbar-*`, `scrollbar-gutter: stable`, scroll/auto sem excesso. O Firefox só aplica as propriedades padrão |
 | `layout-scrolling` | `overscroll-behavior`, `scroll-margin`, `scroll-padding`, `scroll-behavior: smooth` (com Tab) |
 | `layout-scroll-snap` | `scroll-snap-type`, `scroll-snap-align`, `scroll-snap-stop` |
 

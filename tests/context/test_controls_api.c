@@ -286,10 +286,13 @@ static int tbox_test_table_api(tbox_font_face_cache *fonts) {
     tbox_html_node *again = tbox_context_table_insert_row(ctx, t, SIZE_MAX, cells, 1);
     TBOX_TEST_ASSERT(again != NULL && again->parent == by_id(ctx, "b2") && tbox_context_table_row_index(again) == 0);
 
-    /* A table without tbody takes appended rows directly (inner left the
-     * document with its row, which still works on the detached tree). */
+    /* Parsed inner tables have an implicit tbody, retained when detached. */
     tbox_html_node *direct = tbox_context_table_insert_row(ctx, inner, SIZE_MAX, cells, 1);
-    TBOX_TEST_ASSERT(direct != NULL && direct->parent == inner && tbox_context_table_row_index(direct) == 1);
+    TBOX_TEST_ASSERT(direct != NULL && direct->parent == inner->first_child &&
+        text_eq(direct->parent->element.tag_name, "tbody") && tbox_context_table_row_index(direct) == 1);
+    tbox_html_node *built = tbox_html_element_create(tbox_context_document(ctx), sv("table"));
+    tbox_html_node *built_row = tbox_context_table_insert_row(ctx, built, SIZE_MAX, cells, 1);
+    TBOX_TEST_ASSERT(built_row != NULL && built_row->parent == built && tbox_context_table_row_index(built_row) == 0);
 
     TBOX_TEST_ASSERT(tbox_context_table_insert_row(NULL, t, 0, cells, 1) == NULL);
     TBOX_TEST_ASSERT(tbox_context_table_insert_row(ctx, by_id(ctx, "p"), 0, cells, 1) == NULL);
@@ -584,7 +587,7 @@ static void tbox_test_virtual_words(tbox_context *ctx, tbox_html_node *table, si
  * and the row at the top of the scrollport stays the one there. */
 static int tbox_test_virtual_table_anchor(tbox_font_face_cache *fonts) {
     int failures = 0;
-    const char *css    = "body { margin: 0; } #s { height: 200px; overflow-y: auto; } table { width: 100%; border-collapse: collapse; table-layout: fixed; }"
+    const char *css    = "body { margin: 0; } #s { height: 200px; overflow-y: scroll; } table { width: 100%; border-collapse: collapse; table-layout: fixed; }"
                          "td { padding: 0; line-height: 16px; }";
     const char *markup = "<body><div id='s'><table id='t'></table></div><template id='row'><tr><td>-</td></tr></template></body>";
     tbox_context *ctx  = tbox_context_open(markup, strlen(markup), css, strlen(css), fonts, NULL);

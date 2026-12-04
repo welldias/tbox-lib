@@ -60,7 +60,7 @@ typedef struct tbox_input_event {
     union {
         struct { double x, y; bool double_click; } click;
         struct { double x, y; } drag;
-        struct { double x, y, delta_y; } scroll;
+        struct { double x, y, delta_y, delta_x; } scroll;
         tbox_key_event key;
         struct { bool focused; } window_focus;
         struct { char utf8[32]; size_t length; } text;

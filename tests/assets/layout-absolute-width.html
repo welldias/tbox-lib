@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Absolute width from static position</title>
+<style>
+body { margin:24px; font:16px/24px sans-serif; }
+h1 { margin:0 0 16px; font-size:24px; }
+.grid { display:grid; grid-template-columns:326px 326px; gap:24px; }
+.label { margin:0 0 8px; }
+.host { position:relative; width:300px; height:100px; border:1px solid #889; }
+.indent { margin-left:180px; }
+.box { display:block; position:absolute; height:52px; padding:4px; border:1px solid #175637; background:#dcefe4; }
+.box b { display:inline-block; width:70px; height:12px; background:#238653; }
+.rtl .indent { margin-left:0; margin-right:180px; direction:rtl; }
+.inline .box { display:inline; }
+.capped .box { max-width:80px; }
+</style>
+</head>
+<body>
+<h1>Absolute width from static position</h1>
+<div class="grid">
+<div><p class="label">Block anchor, LTR</p><div class="host"><div class="indent"><i class="box"><b></b> <b></b></i></div></div></div>
+<div class="rtl"><p class="label">Block anchor, RTL</p><div class="host"><div class="indent"><i class="box"><b></b> <b></b></i></div></div></div>
+<div class="inline"><p class="label">After an inline prefix</p><div class="host"><div class="indent">A<i class="box"><b></b> <b></b></i></div></div></div>
+<div class="capped"><p class="label">Constrained by max-width</p><div class="host"><div class="indent"><i class="box"><b></b> <b></b></i></div></div></div>
+</div>
+</body>
+</html>

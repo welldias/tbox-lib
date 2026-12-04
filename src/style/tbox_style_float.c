@@ -139,13 +139,4 @@ void tbox_style_finish_float(tbox_style *style, const tbox_style *parent_style) 
     if (parent_style != NULL && (parent_style->display == TBOX_STYLE_DISPLAY_FLEX || parent_style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX ||
                                  parent_style->display == TBOX_STYLE_DISPLAY_GRID || parent_style->display == TBOX_STYLE_DISPLAY_INLINE_GRID))
         style->float_side = TBOX_STYLE_FLOAT_NONE;
-    if (style->float_side == TBOX_STYLE_FLOAT_NONE)
-        return;
-    /* Blockification (CSS Display 3 section 2.7). */
-    if (style->display == TBOX_STYLE_DISPLAY_INLINE || style->display == TBOX_STYLE_DISPLAY_INLINE_BLOCK)
-        style->display = TBOX_STYLE_DISPLAY_BLOCK;
-    else if (style->display == TBOX_STYLE_DISPLAY_INLINE_FLEX)
-        style->display = TBOX_STYLE_DISPLAY_FLEX;
-    else if (style->display == TBOX_STYLE_DISPLAY_INLINE_GRID)
-        style->display = TBOX_STYLE_DISPLAY_GRID;
 }

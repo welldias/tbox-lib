@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Multiple table captions</title>
+<style>
+body { margin:24px; font:16px/24px sans-serif; }
+h1 { margin:0 0 16px; font-size:24px; }
+p { margin:0 0 12px; }
+table { width:220px; height:100px; border:2px solid #456; border-spacing:0; background:#e8eff6; }
+caption { height:20px; background:#f4cccc; }
+caption.bottom { caption-side:bottom; background:#d6e9cc; }
+td { padding:0; }
+b { display:block; width:40px; height:20px; background:#238653; }
+</style>
+</head>
+<body>
+<h1>Multiple table captions</h1>
+<p>Two captions above the grid and two below it.</p>
+<table><caption></caption><caption class="bottom"></caption><caption></caption>
+<tr><td><b></b></td></tr><caption class="bottom"></caption></table>
+</body>
+</html>

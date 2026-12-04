@@ -28,7 +28,7 @@ tbox_string_view tbox_layout_password_glyph(const tbox_font_face *face) {
 
 tbox_string_view tbox_layout_password_mask(tbox_arena *arena, const tbox_font_face *face, tbox_string_view text) {
     tbox_string_view glyph = tbox_layout_password_glyph(face);
-    size_t count           = tbox_string_view_codepoint_count(text);
+    size_t count           = tbox_grapheme_count(text.data, text.size);
     char *masked           = count <= SIZE_MAX / glyph.size ? tbox_arena_alloc(arena, count * glyph.size) : NULL;
     if (masked == NULL)
         return tbox_string_view_make(NULL, 0);

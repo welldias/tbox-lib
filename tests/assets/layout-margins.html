@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Collapsing margins</title>
+<style>
+body { margin:24px; font:16px/24px sans-serif; }
+h1 { font-size:24px; margin:0 0 16px; }
+.row { display:flex; gap:16px; }
+.row + .row { margin-top:16px; }
+.sample { width:210px; padding:12px; border:1px solid #889; }
+.label { margin:0 0 12px; }
+.a, .b { height:40px; }
+.a { background:#b9d7ed; }
+.b { background:#238653; }
+.positive .a { margin-bottom:10px; }
+.positive .b { margin-top:20px; }
+.negative .a { margin-bottom:-10px; }
+.negative .b { margin-top:-20px; }
+.mixed .a { margin-bottom:20px; }
+.mixed .b { margin-top:-10px; }
+.nested section { margin:10px 0 15px; background:#b9d7ed; }
+.nested section .b { height:20px; margin:20px 0 30px; }
+.nested > .b { height:20px; margin-top:25px; }
+.through .a { height:20px; margin-bottom:20px; }
+.through section { margin:30px 0 -10px; }
+.through .b { height:20px; margin-top:25px; }
+.barrier section { display:flow-root; margin-top:10px; background:#b9d7ed; }
+.barrier .b { height:20px; margin:20px 0 30px; }
+.centered .in, .capped .in, .rtl .in { height:20px; width:80px; background:#238653; }
+.centered .in { margin:0 auto; }
+.capped .in { width:auto; max-width:80px; margin:0 auto; }
+.rtl { direction:rtl; }
+</style>
+</head>
+<body>
+<h1>Collapsing margins</h1>
+<div class="row">
+<div class="sample positive"><p class="label">Positive: 20px gap</p><div class="a"></div><div class="b"></div></div>
+<div class="sample negative"><p class="label">Negative: 20px overlap</p><div class="a"></div><div class="b"></div></div>
+<div class="sample mixed"><p class="label">Mixed: 10px gap</p><div class="a"></div><div class="b"></div></div>
+</div>
+<div class="row">
+<div class="sample nested"><p class="label">Parent and child</p><section><div class="b"></div></section><div class="b"></div></div>
+<div class="sample through"><p class="label">Across an empty block</p><div class="a"></div><section></section><div class="b"></div></div>
+<div class="sample barrier"><p class="label">Flow-root contains margins</p><section><div class="b"></div></section></div>
+</div>
+<div class="row">
+<div class="sample centered"><p class="label">Horizontal auto margins</p><div class="in"></div></div>
+<div class="sample capped"><p class="label">Auto width with max-width</p><div class="in"></div></div>
+<div class="sample rtl"><p class="label">RTL block alignment</p><div class="in"></div></div>
+</div>
+</body>
+</html>

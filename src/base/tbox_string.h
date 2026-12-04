@@ -90,6 +90,10 @@ tbox_string_view tbox_string_copy_lower_ascii(tbox_arena *arena, tbox_string_vie
  * names. */
 bool tbox_string_view_equal_ascii_ci(tbox_string_view a, tbox_string_view b);
 
+/* Locale-independent unsigned-byte order; negative, zero or positive.
+ * Embedded NUL bytes are ordinary bytes; empty views may have NULL data. */
+int tbox_string_view_compare(tbox_string_view a, tbox_string_view b);
+
 /* Grows inside an arena; there is no free/shrink, lifetime is tied to the
  * arena. Not thread-safe. */
 typedef struct tbox_string_builder {

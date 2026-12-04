@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inline flow and collapsed content</title>
+<style>
+body { margin:24px; font:16px/24px sans-serif; }
+h1 { font-size:24px; margin:0 0 16px; }
+.sample { border:1px solid #889; padding:12px; margin-bottom:12px; }
+.bar { height:12px; background:#238653; margin:0; }
+.empty { margin:0; }
+.kept { white-space:pre-wrap; }
+.label { margin:0 0 8px; }
+.atomic { display:inline-block; width:80px; height:16px; background:#238653; letter-spacing:0; word-spacing:0; }
+.spacing { word-spacing:12px; letter-spacing:2px; }
+</style>
+</head>
+<body>
+<h1>Inline flow</h1>
+<div class="sample">
+<p class="label">Collapsed spans leave no extra line.</p>
+<div class="bar"></div><span> 
+ </span><p class="empty"> </p><div class="bar"></div>
+</div>
+<div class="sample">
+<p class="label">A forced break keeps one blank line.</p>
+<div class="bar"></div><br><div class="bar"></div>
+</div>
+<div class="sample">
+<p class="label">Preserved spaces keep one line.</p>
+<div class="bar"></div><p class="empty kept"> </p><div class="bar"></div>
+</div>
+<div class="sample spacing">
+<p class="label">The space uses the surrounding text style.</p>
+<span class="atomic"></span> <span class="atomic"></span>
+</div>
+</body>
+</html>

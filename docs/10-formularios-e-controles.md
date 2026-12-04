@@ -12,6 +12,11 @@ checkbox 2px, radio redondo, `range` e `type=image` sem raio).
 
 ## Princípio: o valor vive no DOM
 
+A edição dos campos preserva grafemas estendidos, inclusive acentos
+combinantes, emoji/ZWJ e bandeiras. A senha desenha uma marca por grafema,
+com posições de seleção/caret referidas aos bytes do valor original;
+textarea quebra palavras longas apenas nessas fronteiras.
+
 O estado de cada controle fica nos atributos do nó: `value` em campos de
 texto, data, cor, range, arquivo; presença de `checked` em checkbox e
 radio. Exceções: o valor do `<textarea>` é o seu texto, e a escolha atual
@@ -47,8 +52,8 @@ não.
 
 `<optgroup label="…">` acrescenta um título não selecionável ao popup.
 As opções dentro de um grupo `disabled` aparecem desabilitadas e são
-ignoradas pela navegação e por `tbox_control_set_value`. Feche explicitamente
-`<optgroup>` e `<option>`: o parser ainda não faz o fechamento implícito.
+ignoradas pela navegação e por `tbox_control_set_value`. `<option>` e
+`<optgroup>` podem omitir seu fechamento antes da próxima opção/grupo.
 Veja `tests/assets/forms-grouping.html`.
 
 `<fieldset>` recebe borda e espaçamento padrão dos navegadores: padding de
@@ -205,7 +210,8 @@ optgroup { color: #a21caf; }
 
 - **Linha:** fundo, borda, raio, `color`, fonte e `padding` do `<option>`
   ou do `<optgroup>` (o título do grupo). O texto começa no
-  `padding-left`; opções dentro de um grupo ficam 12px mais à direita.
+  padding do lado inicial; opções dentro de um grupo recebem mais 12px
+  de recuo nesse lado. Rótulos usam bidi com direção do estilo da linha.
 - **Altura:** todas as linhas têm a da mais alta (altura de linha da fonte
   + `padding` de cima e de baixo).
 - **`:hover`** é a opção destacada, movida pelas setas ou pelo ponteiro
@@ -282,6 +288,13 @@ tbox_app *app = tbox_app_create_with_options(html, css, 800, 600, &options);
   uma string vazia); regras ausentes caem em tamanhos estruturais.
 
 Veja `example/control_theme_demo.c` e `example/control_theme_demo.controls.css`.
+
+Os campos de texto horizontais compartilham mapas visuais entre shaping,
+clique, navegação, seleção e caret. Textarea conserva a direção do parágrafo
+através de quebras suaves. Senhas resolvem somente os glifos de máscara.
+Select reserva a largura de picker-icon no lado inline-end, tanto no
+alinhamento quanto no recorte do rótulo; a seta muda de lado com direction.
+Veja `tests/assets/text-bidi-controls.html`.
 
 ## Limitações
 

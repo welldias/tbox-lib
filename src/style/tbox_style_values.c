@@ -39,6 +39,8 @@ static bool tbox_style_unit_scale(tbox_string_view unit, const tbox_style_units 
         }
     }
     double vw = units->viewport_width / 100.0, vh = units->viewport_height / 100.0;
+    double vi = units->viewport_frame == TBOX_STYLE_FRAME_NONE ? vw : vh;
+    double vb = units->viewport_frame == TBOX_STYLE_FRAME_NONE ? vh : vw;
     const struct {
         const char *name;
         double px;
@@ -50,16 +52,24 @@ static bool tbox_style_unit_scale(tbox_string_view unit, const tbox_style_units 
         { "ch",    em_base * (units->ch_ratio > 0.0 ? units->ch_ratio : 0.5), false },
         { "vw",    vw,                    true  },
         { "vh",    vh,                    true  },
+        { "vi",    vi,                    true  },
+        { "vb",    vb,                    true  },
         { "vmin",  vw < vh ? vw : vh,     true  },
         { "vmax",  vw > vh ? vw : vh,     true  },
         /* A desktop window has no browser chrome: small, large and dynamic
          * viewports all have the same dimensions here. */
         { "svw",   vw,                    true  },
         { "svh",   vh,                    true  },
+        { "svi",   vi,                    true  },
+        { "svb",   vb,                    true  },
         { "lvw",   vw,                    true  },
         { "lvh",   vh,                    true  },
+        { "lvi",   vi,                    true  },
+        { "lvb",   vb,                    true  },
         { "dvw",   vw,                    true  },
         { "dvh",   vh,                    true  },
+        { "dvi",   vi,                    true  },
+        { "dvb",   vb,                    true  },
         { "svmin", vw < vh ? vw : vh,     true  },
         { "svmax", vw > vh ? vw : vh,     true  },
         { "lvmin", vw < vh ? vw : vh,     true  },
@@ -115,7 +125,9 @@ bool tbox_style_parse_dimension(tbox_string_view text, const tbox_style_units *u
     double number, scale;
     if (!tbox_style_parse_number(tbox_string_view_make(text.data, split), &number) || !tbox_style_unit_scale(tbox_string_view_make(text.data + split, text.size - split), units, em_base, &scale))
         return false;
-    *out = number * scale;
+    double px = number * scale;
+    if (!isfinite(px)) return false;
+    *out = px;
     return true;
 }
 
@@ -132,6 +144,11 @@ bool tbox_style_parse_length(tbox_string_view raw, const tbox_style_units *units
     tbox_string_view text = tbox_string_view_trim_ascii_space(raw);
     if (text.size == 0) {
         return false;
+    }
+    double zero;
+    if (tbox_style_parse_number(text, &zero) && zero == 0.0) {
+        *out = (tbox_style_length){.kind = TBOX_STYLE_LENGTH_PX, .value = zero};
+        return true;
     }
 
     if (tbox_string_view_equal_ascii_ci(text, tbox_string_view_from_cstr("auto"))) {

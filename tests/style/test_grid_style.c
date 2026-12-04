@@ -61,7 +61,7 @@ int tbox_test_grid_style_run(void) {
     TBOX_TEST_ASSERT(tbox_style_grid_templates_of(&style)->grid_template_areas[0] == '\0' && tbox_style_grid_placement_of(&style)->grid_row_start.number == 2 && !style.grid_auto_flow_column);
     TBOX_TEST_ASSERT(tbox_style_grid_placement_of(&style)->grid_column_start.number == 0 && !tbox_style_grid_placement_of(&style)->grid_column_start.span);
     static const char *const invalid_tracks[] = { "repeat(0,1fr)", "repeat(2,repeat(2,1fr))", "repeat(auto-fill,1fr)", "repeat(auto-fill,10px) repeat(auto-fit,10px)", "minmax(1fr,10px)", "minmax(0,)", "fit-content(-10px)", "[auto] 10px", "10px garbage", "repeat(999999999999999,10px)" };
-    tbox_style_units units                    = { 16, 16, 800, 600, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0 };
+    tbox_style_units units                    = { 16, 16, 800, 600, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0, TBOX_STYLE_FRAME_NONE };
     for (size_t i = 0; i < sizeof(invalid_tracks) / sizeof(invalid_tracks[0]); i++) {
         tbox_grid_track_list tracks;
         TBOX_TEST_ASSERT(!tbox_style_grid_parse_tracks(tbox_string_view_from_cstr(invalid_tracks[i]), &units, 400, 10, true, false, &tracks));

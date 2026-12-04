@@ -443,9 +443,28 @@ static bool resolve_first_child_style(const char *html, tbox_style *out_style) {
 
 int tbox_test_svg_run(tbox_font_face_cache *fonts);
 int tbox_test_placeholder_run(tbox_font_face_cache *fonts);
+int tbox_test_unsupported_run(tbox_font_face_cache *fonts);
+int tbox_test_document_mode_run(tbox_font_face_cache *fonts);
+int tbox_test_functional_selectors_run(tbox_font_face_cache *fonts);
+int tbox_test_cascade_layers_run(tbox_font_face_cache *fonts);
 int tbox_test_controls_api_run(tbox_font_face_cache *fonts);
 int tbox_test_inline_positioned_run(tbox_font_face_cache *fonts);
+int tbox_test_table_defaults_run(tbox_font_face_cache *fonts);
+int tbox_test_scroll_axes_run(tbox_font_face_cache *fonts);
+int tbox_test_scroll_snap_axes_run(tbox_font_face_cache *fonts);
+int tbox_test_sticky_axes_run(tbox_font_face_cache *fonts);
+int tbox_test_quirks_layout_run(tbox_font_face_cache *fonts);
+int tbox_test_empty_inline_run(tbox_font_face_cache *fonts);
+int tbox_test_table_roles_run(tbox_font_face_cache *fonts);
+int tbox_test_table_fixup_run(tbox_font_face_cache *fonts);
+int tbox_test_table_rtl_run(tbox_font_face_cache *fonts);
+int tbox_test_quirks_color_run(tbox_font_face_cache *fonts);
+int tbox_test_inline_split_run(tbox_font_face_cache *fonts);
+int tbox_test_overflow_axes_run(tbox_font_face_cache *fonts);
 int tbox_test_focus_visible_run(tbox_font_face_cache *fonts);
+
+int tbox_test_context_graphemes_run(tbox_font_face_cache *fonts);
+int tbox_test_context_text_bidi_run(tbox_font_face_cache *fonts);
 
 int tbox_test_context_run(void) {
     int failures = 0;
@@ -470,8 +489,26 @@ int tbox_test_context_run(void) {
 
     failures += tbox_test_svg_run(fonts);
     failures += tbox_test_placeholder_run(fonts);
+    failures += tbox_test_unsupported_run(fonts);
+    failures += tbox_test_document_mode_run(fonts);
+    failures += tbox_test_functional_selectors_run(fonts);
+    failures += tbox_test_cascade_layers_run(fonts);
     failures += tbox_test_controls_api_run(fonts);
+    failures += tbox_test_context_graphemes_run(fonts);
+    failures += tbox_test_context_text_bidi_run(fonts);
     failures += tbox_test_inline_positioned_run(fonts);
+    failures += tbox_test_table_defaults_run(fonts);
+    failures += tbox_test_scroll_axes_run(fonts);
+    failures += tbox_test_scroll_snap_axes_run(fonts);
+    failures += tbox_test_sticky_axes_run(fonts);
+    failures += tbox_test_quirks_layout_run(fonts);
+    failures += tbox_test_empty_inline_run(fonts);
+    failures += tbox_test_table_roles_run(fonts);
+    failures += tbox_test_table_fixup_run(fonts);
+    failures += tbox_test_table_rtl_run(fonts);
+    failures += tbox_test_quirks_color_run(fonts);
+    failures += tbox_test_inline_split_run(fonts);
+    failures += tbox_test_overflow_axes_run(fonts);
     failures += tbox_test_focus_visible_run(fonts);
 
     /* 1: a <div> styled with background-color, run end to end, produces a

@@ -1,4 +1,7 @@
 #include "tbox_font_source_internal.h"
+#include "tbox_font_face_internal.h"
+#include "tbox_font_fallback.h"
+#include "base/tbox_string.h"
 
 #include <fontconfig/fontconfig.h>
 
@@ -73,6 +76,51 @@ static const char *tbox_font_source_fontconfig_family_cstr(tbox_string_view fami
     return buffer;
 }
 
+static bool tbox_font_source_fontconfig_fallback(tbox_font_source_fontconfig *fc, FcPattern *pattern, tbox_font_query query, const void **out_data, size_t *out_size) {
+    FcCharSet *required = FcCharSetCreate();
+    if (required == NULL) return false;
+    for (size_t at = 0; at < query.characters.size;) {
+        uint32_t cp;
+        at = tbox_utf8_decode(query.characters.data, query.characters.size, at, &cp);
+        if (tbox_font_needs_glyph(cp)) FcCharSetAddChar(required, cp);
+    }
+    FcPatternAddCharSet(pattern, FC_CHARSET, required);
+    FcConfigSubstitute(NULL, pattern, FcMatchPattern);
+    FcDefaultSubstitute(pattern);
+    FcResult result;
+    FcFontSet *fonts = FcFontSort(NULL, pattern, FcFalse, NULL, &result);
+    FT_Library library = NULL;
+    bool resolved = false;
+    if (fonts != NULL && FT_Init_FreeType(&library) == 0) {
+        for (int i = 0; i < fonts->nfont && !resolved; i++) {
+            FcCharSet *coverage = NULL;
+            FcChar8 *path = NULL;
+            if (FcPatternGetCharSet(fonts->fonts[i], FC_CHARSET, 0, &coverage) != FcResultMatch || !FcCharSetIsSubset(required, coverage) ||
+                FcPatternGetString(fonts->fonts[i], FC_FILE, 0, &path) != FcResultMatch) continue;
+            unsigned char *data = NULL;
+            size_t size = 0;
+            if (!tbox_font_source_fontconfig_read_file((const char *)path, &data, &size)) continue;
+            FT_Face ft_face;
+            if (FT_New_Memory_Face(library, data, (FT_Long)size, 0, &ft_face) == 0) {
+                tbox_font_face probe = { .ft_face = ft_face };
+                resolved = tbox_font_supports_cluster(&probe, query.characters, true);
+                FT_Done_Face(ft_face);
+            }
+            if (resolved) {
+                free(fc->data);
+                fc->data = data;
+                fc->size = size;
+                *out_data = data;
+                *out_size = size;
+            } else free(data);
+        }
+        FT_Done_FreeType(library);
+    }
+    if (fonts != NULL) FcFontSetDestroy(fonts);
+    FcCharSetDestroy(required);
+    return resolved;
+}
+
 static bool tbox_font_source_fontconfig_resolve(void *self, tbox_font_query query, const void **out_data, size_t *out_size) {
     tbox_font_source_fontconfig *fc = self;
 
@@ -95,6 +143,12 @@ static bool tbox_font_source_fontconfig_resolve(void *self, tbox_font_query quer
         FcPatternAddInteger(pattern, FC_WIDTH, (int)(query.stretch + 0.5)); /* FC_WIDTH uses the same percentages */
     FcPatternAddInteger(pattern, FC_SLANT, query.italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
 
+    if (query.fallback && query.characters.size > 0) {
+        bool resolved = tbox_font_source_fontconfig_fallback(fc, pattern, query, out_data, out_size);
+        FcPatternDestroy(pattern);
+        return resolved;
+    }
+
     FcConfigSubstitute(NULL, pattern, FcMatchPattern);
     /* A named family only matches itself or a strong or same-binding alias
      * from the configuration (Arial -> Liberation Sans); a weak fallback
@@ -116,7 +170,7 @@ static bool tbox_font_source_fontconfig_resolve(void *self, tbox_font_query quer
 
     FcResult result;
     FcPattern *matched = FcFontMatch(NULL, pattern, &result);
-    bool family_ok     = generic;
+    bool family_ok     = generic || query.fallback;
     FcChar8 *matched_family = NULL;
     for (int id = 0; matched != NULL && !family_ok && FcPatternGetString(matched, FC_FAMILY, id, &matched_family) == FcResultMatch; id++)
         for (size_t i = 0; i < accepted_count && !family_ok; i++)

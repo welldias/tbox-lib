@@ -2,6 +2,8 @@
 #include <string.h>
 
 bool tbox_layout_is_text_tag(const tbox_html_node *node) {
+    if (tbox_layout_unsupported_message(node) != NULL)
+        return true;
     if (node->type != TBOX_HTML_NODE_ELEMENT) {
         return false;
     }
@@ -23,6 +25,7 @@ bool tbox_layout_is_text_tag(const tbox_html_node *node) {
  * element with `display: list-item` whose children are all inline (its
  * marker then joins the text like an <li>'s). */
 bool tbox_layout_is_text_box(const tbox_html_node *node, const tbox_style *style) {
+    if (style != NULL && tbox_layout_table_cell(node, style)) return true;
     if (tbox_layout_is_text_tag(node))
         return true;
     if (style == NULL || !style->display_list_item || node->type != TBOX_HTML_NODE_ELEMENT)
@@ -38,10 +41,10 @@ bool tbox_layout_is_text_box(const tbox_html_node *node, const tbox_style *style
 
 /* An in-flow block-level child: a box of its own in a block container. */
 static bool tbox_layout_is_block_child(const tbox_html_node *child, const tbox_style_table *styles) {
-    if (child->type != TBOX_HTML_NODE_ELEMENT || tbox_layout_is_hidden_input(child) || tbox_layout_tag(child, "br"))
+    if (child->type != TBOX_HTML_NODE_ELEMENT || tbox_layout_is_hidden_input(child) || tbox_layout_tag(child, "br") || tbox_layout_tag(child, "wbr"))
         return false;
     const tbox_style *style = tbox_layout_style_or_default(styles, child);
-    return (style->display == TBOX_STYLE_DISPLAY_BLOCK || style->display == TBOX_STYLE_DISPLAY_FLEX || style->display == TBOX_STYLE_DISPLAY_GRID) &&
+    return style->display != TBOX_STYLE_DISPLAY_NONE && !tbox_layout_display_inline(style->display) &&
            style->position != TBOX_STYLE_POSITION_ABSOLUTE && style->position != TBOX_STYLE_POSITION_FIXED &&
            !tbox_layout_is_float(child, style); /* a float stays among the words */
 }
@@ -50,17 +53,18 @@ static bool tbox_layout_is_block_child(const tbox_html_node *child, const tbox_s
  * text tag (p, h1-h6, li, td, th, caption, summary) with an in-flow block
  * child -- a <div> in a <p>, a nested list in an <li> -- is a block
  * container instead: its loose inline content goes into anonymous boxes
- * around the block (CSS 2.1 section 9.2.1.1). Form controls, <pre>, <ruby>
- * and gauges always stay text boxes. */
+ * around the block (CSS 2.1 section 9.2.1.1). Input/select/textarea, ruby
+ * and gauges keep their specialized paths. Button/pre can split too. */
 bool tbox_layout_is_inline_box(const tbox_html_node *node, const tbox_style *style, const tbox_style_table *styles) {
     if (!tbox_layout_is_text_box(node, style))
         return false;
-    static const char *const splittable[] = { "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th", "caption", "summary" };
-    bool can_split = false;
+    static const char *const splittable[] = { "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th", "caption", "summary", "button", "pre" };
+    bool can_split = tbox_layout_table_cell(node, style);
     for (size_t i = 0; i < sizeof(splittable) / sizeof(splittable[0]) && !can_split; i++)
         can_split = tbox_layout_tag(node, splittable[i]);
     if (!can_split)
         return true;
+    if (tbox_layout_has_inline_blocks(node, styles)) return false;
     for (const tbox_html_node *child = node->first_child; child != NULL; child = child->next_sibling)
         if (tbox_layout_is_block_child(child, styles))
             return false;
@@ -107,6 +111,8 @@ void tbox_layout_collect_preformatted_words(tbox_arena *arena, const tbox_html_n
         }
 
         tbox_string_view line = tbox_string_view_make(text.data + line_start, i - line_start);
+        if (line.size == 0 && i == text.size)
+            break; /* EOF alone does not create a line, including after LF. */
 
         tbox_layout_word *entry = tbox_layout_new_word(words);
         entry->text             = line;
@@ -129,44 +135,10 @@ void tbox_layout_collect_preformatted_words(tbox_arena *arena, const tbox_html_n
     }
 }
 
-/* Positioned descendants do not become words. Walk the same inline
- * subtree after line layout, preserving independent clipping and hit tests.
- * Atomic inline boxes and floats already lay out their own descendants. */
-static void tbox_layout_inline_positioned(tbox_arena *arena, const tbox_html_node *first,
-    const tbox_html_node *end, const tbox_style_table *styles, tbox_font_face_cache *fonts,
-    tbox_image_cache *images, tbox_layout_box *parent, const tbox_layout_positioned_context *context,
-    bool inside_inline) {
-    if (context == NULL) return;
-    for (const tbox_html_node *node = first; node != end && node != NULL; node = node->next_sibling) {
-        if (node->type != TBOX_HTML_NODE_ELEMENT || tbox_layout_is_hidden_input(node)) continue;
-        const tbox_style *style = tbox_layout_style_or_default(styles, node);
-        if (style->display == TBOX_STYLE_DISPLAY_NONE) continue;
-        if (style->position == TBOX_STYLE_POSITION_ABSOLUTE || style->position == TBOX_STYLE_POSITION_FIXED) {
-            tbox_rect basis = style->position == TBOX_STYLE_POSITION_FIXED ? context->viewport : context->nearest_ancestor;
-            tbox_layout_containing_block container = { basis.x, basis.y, basis.width, basis.height, true };
-            tbox_layout_box *child = tbox_layout_build_element(arena, node, styles, fonts, images, container, basis.y, *context, NULL, 0);
-            if (child == NULL) continue;
-            child->parent = parent;
-            if (parent->last_child == NULL) parent->first_child = child;
-            else parent->last_child->next_sibling = child;
-            parent->last_child = child;
-        } else if (!tbox_layout_is_float(node, style) &&
-                   style->display != TBOX_STYLE_DISPLAY_INLINE_BLOCK &&
-                   style->display != TBOX_STYLE_DISPLAY_INLINE_FLEX &&
-                   style->display != TBOX_STYLE_DISPLAY_INLINE_GRID &&
-                   (style->display == TBOX_STYLE_DISPLAY_INLINE || inside_inline)) {
-            tbox_layout_inline_positioned(arena, node->first_child, NULL, styles, fonts, images, parent, context, true);
-        }
-    }
-}
-
 /* Builds `box`'s text_runs/text_run_count (a leaf box, one of the fixed
  * text tags) and returns its content-box height: the sum of every line's
- * height (replaces v0/v1's single fixed line height), or, for a
- * box whose collected words come out empty (no words at all -- an empty tag
- * after whitespace-collapsing, or every child skipped), the box's OWN
- * face's line-height alone, matching v0/v1's choice to never collapse an
- * empty text box's height to 0.
+ * height. Empty/collapsed inline content has no line; controls and outside
+ * list markers retain their intrinsic line-height fallback.
  *
  * `<pre>` (`is_preformatted`) takes a whole separate word-
  * collection path (tbox_layout_collect_preformatted_words, never
@@ -210,6 +182,9 @@ static bool tbox_layout_premeasured_fits(const tbox_layout_premeasured *premeasu
 }
 
 static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scratch, const tbox_html_node *node, const tbox_html_node *first_sibling, const tbox_html_node *end_exclusive, const tbox_style *style, const tbox_style_table *styles, tbox_font_face_cache *fonts, tbox_image_cache *images, double content_x, double content_y, double available_width, tbox_layout_box *box, const tbox_layout_positioned_context *context, const tbox_html_node *marker_node, const tbox_style *marker_style) {
+    const char *unsupported = tbox_layout_unsupported_message(node);
+    if (unsupported != NULL)
+        first_sibling = end_exclusive = NULL;
     /* <pre> keeps its own verbatim path (whole-subtree text in the <pre>'s
      * face) for AUTO/`pre`; any other white-space mode on a <pre> goes
      * through the general per-node collection like every other element. */
@@ -219,14 +194,16 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
 
     tbox_vector words;
     tbox_vector_init(&words, scratch, sizeof(tbox_layout_word), 0);
-    if (is_input) {
+    if (unsupported != NULL) {
+        tbox_layout_push_text_words(arena, &words, tbox_string_view_from_cstr(unsupported), tbox_layout_style_face(fonts, style), style);
+    } else if (is_input) {
         tbox_layout_input_push_value_word(arena, node, style, fonts, &words);
     } else if (is_select) {
         /* The selected label is supplied by Context after layout; option
          * descendants do not create boxes or contribute to select height. */
     } else if (is_preformatted) {
         tbox_layout_collect_preformatted_words(arena, node, style, fonts, &words);
-    } else if (tbox_layout_premeasured_fits(context->premeasured, node, first_sibling, end_exclusive, style, marker_node, marker_style)) {
+    } else if (!context->quirks_height_definite && tbox_layout_premeasured_fits(context->premeasured, node, first_sibling, end_exclusive, style, marker_node, marker_style)) {
         /* Collected (marker included) by the intrinsic measurement of this
          * very box; copied, since the steps below change them. */
         const tbox_vector *kept = &context->premeasured->words;
@@ -236,9 +213,11 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
         if (marker_node != NULL) {
             tbox_layout_push_list_marker(arena, marker_node, marker_style, fonts, images, &words);
         }
-        tbox_layout_collect_words(arena, first_sibling, end_exclusive, style, styles, fonts, images, available_width, &words);
+        tbox_layout_inline_state inline_state = {0};
+        tbox_layout_collect_words_in(arena, first_sibling, end_exclusive, style, styles, fonts, images, available_width, false, false, &inline_state, &words, context);
     }
 
+    tbox_layout_prepare_graphemes(&words);
     if (!is_input && !is_select && !is_preformatted)
         tbox_layout_prepare_initial(arena, node != NULL ? node : first_sibling != NULL ? first_sibling->parent : NULL, style, fonts, available_width, &words);
     size_t word_count = tbox_vector_length(&words);
@@ -250,8 +229,8 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
         box->text_runs      = marker_runs.length > 0 ? (tbox_layout_text_run *)marker_runs.data : NULL;
         box->text_run_count = marker_runs.length;
 
-        if (!is_input && !is_select && !is_preformatted)
-            tbox_layout_inline_positioned(arena, first_sibling, end_exclusive, styles, fonts, images, box, context, false);
+        if (!is_input && !is_select && marker_runs.length == 0)
+            return 0.0;
         const tbox_font_face *own_face = tbox_layout_style_face(fonts, style);
         return own_face != NULL ? tbox_layout_style_line_height(style, own_face) : 0.0;
     }
@@ -272,6 +251,9 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
         tbox_layout_split_overlong_words(&words, text_width, indent);
     const tbox_layout_word *word_items = (const tbox_layout_word *)words.data;
     word_count                         = tbox_vector_length(&words);
+    const tbox_html_node *document_node = node != NULL ? node : first_sibling;
+    while (document_node != NULL && document_node->owner_document == NULL) document_node = document_node->parent;
+    bool include_strut = tbox_html_document_compat_mode(document_node != NULL ? document_node->owner_document : NULL) == TBOX_HTML_NO_QUIRKS;
     const tbox_font_face *block_face   = tbox_layout_style_face(fonts, style);
     /* Bidi levels over the final words (after the overlong splits). */
     const tbox_layout_word_bidi *bidi = tbox_layout_resolve_bidi(scratch, word_items, word_count, style);
@@ -295,7 +277,7 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
         .arena       = arena,
     };
     bool use_space = floats != NULL && (float_words || !tbox_layout_floats_empty(floats));
-    tbox_layout_break_lines(word_items, word_count, text_width, indent, no_wrap, style->text_indent_each_line, block_face, use_space ? &space : NULL, &lines);
+    tbox_layout_break_lines(word_items, word_count, text_width, indent, no_wrap, style->text_indent_each_line, style, block_face, include_strut, use_space ? &space : NULL, &lines);
     /* text-wrap: balance -- the narrowest width that keeps the same line
      * count, so lines come out about equally long (alignment still uses
      * the full width). */
@@ -305,14 +287,14 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
         for (int step = 0; step < 14; step++) {
             double middle = (low + high) / 2.0;
             lines.length  = 0;
-            tbox_layout_break_lines(word_items, word_count, middle, indent, no_wrap, style->text_indent_each_line, block_face, NULL, &lines);
+            tbox_layout_break_lines(word_items, word_count, middle, indent, no_wrap, style->text_indent_each_line, style, block_face, include_strut, NULL, &lines);
             if (lines.length <= target)
                 high = middle;
             else
                 low = middle;
         }
         lines.length = 0;
-        tbox_layout_break_lines(word_items, word_count, high, indent, no_wrap, style->text_indent_each_line, block_face, NULL, &lines);
+        tbox_layout_break_lines(word_items, word_count, high, indent, no_wrap, style->text_indent_each_line, style, block_face, include_strut, NULL, &lines);
     }
 
     tbox_vector runs;
@@ -342,17 +324,25 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
          * text-align-last (auto: text-align, with justify falling back to
          * left). */
         bool last_line                   = (li + 1 == line_count && !clamped) || (line->end < word_count && word_items[line->end].hard_break);
+        uint8_t inline_base = bidi != NULL && line->start < word_count ? bidi[line->start].inline_base : style->direction_rtl ? 1 : 0;
+        tbox_style_text_align start_align = inline_base == 1 ? TBOX_STYLE_TEXT_ALIGN_RIGHT : TBOX_STYLE_TEXT_ALIGN_LEFT;
         tbox_style_text_align line_align = style->text_align;
+        if (style->text_align_logical != 0)
+            line_align = (style->text_align_logical == 1) == (inline_base == 1) ? TBOX_STYLE_TEXT_ALIGN_RIGHT : TBOX_STYLE_TEXT_ALIGN_LEFT;
         if (last_line) {
             switch (style->text_align_last) {
             case TBOX_STYLE_TEXT_ALIGN_LAST_LEFT: line_align = TBOX_STYLE_TEXT_ALIGN_LEFT; break;
             case TBOX_STYLE_TEXT_ALIGN_LAST_CENTER: line_align = TBOX_STYLE_TEXT_ALIGN_CENTER; break;
             case TBOX_STYLE_TEXT_ALIGN_LAST_RIGHT: line_align = TBOX_STYLE_TEXT_ALIGN_RIGHT; break;
             case TBOX_STYLE_TEXT_ALIGN_LAST_JUSTIFY: line_align = TBOX_STYLE_TEXT_ALIGN_JUSTIFY; break;
+            case TBOX_STYLE_TEXT_ALIGN_LAST_START: line_align = start_align; break;
+            case TBOX_STYLE_TEXT_ALIGN_LAST_END:
+                line_align = inline_base == 1 ? TBOX_STYLE_TEXT_ALIGN_LEFT : TBOX_STYLE_TEXT_ALIGN_RIGHT;
+                break;
             case TBOX_STYLE_TEXT_ALIGN_LAST_AUTO:
             default:
                 if (line_align == TBOX_STYLE_TEXT_ALIGN_JUSTIFY)
-                    line_align = TBOX_STYLE_TEXT_ALIGN_LEFT;
+                    line_align = start_align;
                 break;
             }
         }
@@ -364,7 +354,7 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
             size_t gaps  = 0;
             bool started = false;
             for (size_t w = line->start; w < line->end; w++) {
-                if (word_items[w].floating != NULL)
+                if (word_items[w].floating != NULL || word_items[w].positioned)
                     continue;
                 double edges[2];
                 tbox_layout_inline_edges(word_items, word_count, w, line->start, line->end, text_width, edges);
@@ -378,14 +368,18 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
             if (gaps > 0 && used < line_avail)
                 justify_gap = (line_avail - used) / (double)gaps;
         }
-        double line_used = tbox_layout_build_line_runs(arena, scratch, word_items, bidi, line, cumulative_y, line_x + line_indent, text_width, word_count, block_face, justify_gap, &runs);
-        if (style->text_overflow == TBOX_STYLE_TEXT_OVERFLOW_ELLIPSIS && tbox_layout_white_space_nowrap(style) && (style->overflow_y == TBOX_STYLE_OVERFLOW_Y_HIDDEN || style->overflow_x != TBOX_STYLE_OVERFLOW_Y_VISIBLE) && !is_input && !is_select) {
+        tbox_vector maps;
+        tbox_vector_init(&maps, scratch, sizeof(tbox_string_view), 0);
+        bool ellipsis = style->text_overflow == TBOX_STYLE_TEXT_OVERFLOW_ELLIPSIS && tbox_layout_white_space_nowrap(style) && (style->overflow_y == TBOX_STYLE_OVERFLOW_Y_HIDDEN || style->overflow_x != TBOX_STYLE_OVERFLOW_Y_VISIBLE) && !is_input && !is_select;
+        bool clamp_line = clamped && li + 1 == line_count;
+        double line_used = tbox_layout_build_line_runs(arena, scratch, word_items, bidi, line, cumulative_y, line_x + line_indent, text_width, word_count, block_face, justify_gap, &runs, ellipsis || clamp_line ? &maps : NULL);
+        if (ellipsis) {
             const tbox_font_face *face = tbox_layout_style_face(fonts, style);
-            tbox_layout_ellipsize_line(arena, &runs, runs_before, line_x, line_avail, style, face, line, cumulative_y, false);
+            tbox_layout_ellipsize_line(arena, &runs, &maps, runs_before, line_x, line_avail, style, face, line, cumulative_y, false);
         }
-        if (clamped && li + 1 == line_count) {
+        if (clamp_line) {
             const tbox_font_face *face = tbox_layout_style_face(fonts, style);
-            tbox_layout_ellipsize_line(arena, &runs, runs_before, line_x + line_indent, line_avail - line_indent, style, face, line, cumulative_y, true);
+            tbox_layout_ellipsize_line(arena, &runs, &maps, runs_before, line_x + line_indent, line_avail - line_indent, style, face, line, cumulative_y, true);
         }
         size_t runs_after = tbox_vector_length(&runs);
         for (size_t ri = runs_before; ri < runs_after; ri++) {
@@ -424,8 +418,13 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
         total_height += line->height;
     }
 
-    if (!is_preformatted && !is_input && !is_select)
-        tbox_layout_append_outside_marker(arena, marker_node, marker_style, fonts, images, content_x, content_y, line_count > 0 ? &line_items[0] : NULL, &runs);
+    bool flow_word = false;
+    for (size_t w = 0; w < word_count; w++)
+        if (!word_items[w].positioned && word_items[w].floating == NULL) flow_word = true;
+    if (!is_preformatted && !is_input && !is_select) {
+        tbox_layout_append_outside_marker(arena, marker_node, marker_style, fonts, images, content_x, content_y, flow_word && line_count > 0 ? &line_items[0] : NULL, &runs);
+        if (!flow_word && runs.length > 0) total_height = tbox_layout_style_line_height(style, block_face);
+    }
     tbox_layout_text_run *kept = runs.length > 0 ? tbox_arena_alloc(arena, runs.length * sizeof(*kept)) : NULL;
     if (kept != NULL)
         memcpy(kept, runs.data, runs.length * sizeof(*kept));
@@ -457,7 +456,12 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
             continue;
         const tbox_html_node *atomic_node = word_items[w].atomic_node;
         const tbox_style *atomic_style    = atomic->style;
-        if (context != NULL && atomic_node != NULL && tbox_layout_has_escaping_positioned(atomic_node, styles, atomic_style->position != TBOX_STYLE_POSITION_STATIC)) {
+        if (word_items[w].positioned) {
+            if (context == NULL) continue;
+            bool block = tbox_layout_static_block(atomic_style);
+            tbox_rect area = {block ? content_x : atomic->margin_box.x, atomic->margin_box.y, block ? available_width : 0, 0};
+            atomic = tbox_layout_build_positioned(arena, atomic_node, styles, fonts, images, *context, area, word_items[w].style->direction_rtl);
+        } else if (context != NULL && atomic_node != NULL && tbox_layout_has_escaping_positioned(atomic_node, styles, atomic_style->position != TBOX_STYLE_POSITION_STATIC)) {
             tbox_layout_forced_size forced         = { true, false, atomic->border_box.width, 0.0 };
             tbox_layout_containing_block container = { atomic->margin_box.x, atomic->margin_box.y, word_items[w].atomic_containing_width, 0.0, false };
             atomic                                 = tbox_layout_build_element_sized(arena, atomic_node, styles, fonts, images, container, atomic->margin_box.y, *context, NULL, 0, &forced);
@@ -469,8 +473,6 @@ static double tbox_layout_build_text_runs_in(tbox_arena *arena, tbox_arena *scra
             box->last_child->next_sibling = atomic;
         box->last_child = atomic;
     }
-    if (!is_input && !is_select && !is_preformatted)
-        tbox_layout_inline_positioned(arena, first_sibling, end_exclusive, styles, fonts, images, box, context, false);
     if (is_input && style->placeholder_style != NULL) {
         const tbox_html_attribute *value = tbox_html_node_get_attribute(node, tbox_string_view_make("value", 5));
         if (value == NULL || value->value.size == 0) {

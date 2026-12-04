@@ -26,10 +26,11 @@ typedef struct tbox_html_tokenizer {
 
     bool in_raw_text;
     tbox_string_view raw_text_end_tag_name;
+    tbox_arena *arena; /* replacement text for NUL in raw text/RCDATA */
 } tbox_html_tokenizer;
 
-/* `arena` backs only the tokenizer's internal attribute scratch buffer, never
- * the input bytes themselves (input is referenced, not copied or owned). */
+/* `arena` backs attribute scratch storage and replacement text. The input
+ * bytes themselves are referenced, not copied or owned. */
 void tbox_html_tokenizer_init(tbox_html_tokenizer *tokenizer, const char *input, size_t length, tbox_arena *arena);
 
 /* Always returns true and fills *out_token; the caller stops once
@@ -39,8 +40,12 @@ bool tbox_html_tokenizer_next(tbox_html_tokenizer *tokenizer, tbox_html_token *o
 /* Switches the tokenizer into raw-text mode: everything up to (but not
  * including) a matching "</tag_name" close sequence is emitted as a single
  * TEXT token, ignoring '<' otherwise. Used by the tree builder right after a
- * <script> or <style> start tag. */
+ * <style>, RCDATA or <script> start tag. Script uses its HTML escaped and
+ * double-escaped states; this never executes JavaScript. */
 void tbox_html_tokenizer_enter_raw_text(tbox_html_tokenizer *tokenizer, tbox_string_view tag_name);
+
+/* Internal shared replacement for raw text and DOCTYPE identifiers. */
+tbox_string_view tbox_html_tokenizer_replace_nulls(const tbox_html_tokenizer *tokenizer, size_t start, size_t end);
 
 #ifdef __cplusplus
 }

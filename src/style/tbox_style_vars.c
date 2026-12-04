@@ -22,9 +22,9 @@ bool tbox_style_registered_value(tbox_arena *arena, tbox_string_view syntax, tbo
     value = tbox_string_view_trim_ascii_space(value);
     if (tbox_string_view_equal_cstr(syntax, "*")) { *out = value; return true; }
     /* Relative initial values are outside this registration subset. */
-    tbox_style_units initial = { 16, 16, 800, 600, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0 };
+    tbox_style_units initial = { 16, 16, 800, 600, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0, TBOX_STYLE_FRAME_NONE };
     if (units == NULL) {
-        static const char *const dependent[] = { "em", "rem", "ex", "ch", "vw", "vh", "vmin", "vmax", "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax", "dvw", "dvh", "dvmin", "dvmax", "currentcolor" };
+        static const char *const dependent[] = { "em", "rem", "ex", "ch", "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax", "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "currentcolor" };
         tbox_css_tokenizer tokenizer;
         tbox_css_token token;
         tbox_css_tokenizer_init(&tokenizer, value.data, value.size);
@@ -115,35 +115,129 @@ bool tbox_style_vars_present(const tbox_css_computed_style *computed) {
     return false;
 }
 
-static bool tbox_style_vars_substitute_text(tbox_arena *arena, const tbox_style_units *units, tbox_string_view text, const tbox_css_computed_style *computed, const tbox_style_custom_properties *inherited, int depth, tbox_string_view *out);
+typedef struct tbox_style_vars_context {
+    tbox_arena *arena;
+    const tbox_style_units *units;
+    const tbox_css_computed_style *computed;
+    const tbox_style_custom_properties *inherited;
+    unsigned char *visited;
+    bool *cyclic;
+    size_t stack[TBOX_STYLE_VAR_MAX_DEPTH + 1];
+    size_t stack_count;
+} tbox_style_vars_context;
 
-/* The value of custom property `name` (its own var() references
- * substituted): this element's declaration first, then the inherited
- * chain. False when undefined, or on a reference cycle (depth). */
-static bool tbox_style_vars_lookup(tbox_arena *arena, const tbox_style_units *units, tbox_string_view name, const tbox_css_computed_style *computed, const tbox_style_custom_properties *inherited, int depth, tbox_string_view *out) {
-    if (depth > TBOX_STYLE_VAR_MAX_DEPTH)
-        return false;
-    for (size_t i = 0; i < computed->count; i++) {
-        const tbox_css_resolved_declaration *decl = &computed->items[i];
-        if (!tbox_string_view_equal(decl->property, name)) continue;
-        const tbox_css_property_rule *rule = decl->registration;
-        if (rule == NULL)
-            return tbox_style_vars_substitute_text(arena, units, decl->value, computed, inherited, depth + 1, out);
-        bool inherit = tbox_style_is(decl->value, "inherit") ||
-            (rule->inherits && (decl->registered_default || tbox_style_is(decl->value, "unset")));
-        if (inherit) {
-            for (const tbox_style_custom_properties *set = inherited; set != NULL; set = set->parent)
-                for (size_t j = 0; j < set->count; j++)
-                    if (tbox_string_view_equal(set->items[j].name, name)) { *out = set->items[j].value; return set->items[j].valid; }
-        }
-        tbox_string_view value;
-        if (!decl->registered_default && !inherit && !tbox_style_is(decl->value, "initial") && !tbox_style_is(decl->value, "unset") &&
-            tbox_style_vars_substitute_text(arena, units, decl->value, computed, inherited, depth + 1, &value) &&
-            tbox_style_registered_value(arena, rule->syntax, value, units, out)) return true;
-        *out = rule->initial;
-        return out->size > 0;
+static bool tbox_style_vars_substitute_text(tbox_style_vars_context *ctx, tbox_string_view text, int depth, tbox_string_view *out);
+
+/* The dependency graph includes references in unused fallbacks. Only
+ * nodes on a cycle become invalid; a consumer can still use a fallback. */
+static void tbox_style_vars_visit(tbox_style_vars_context *ctx, size_t index) {
+    if (ctx->visited == NULL || ctx->cyclic == NULL) {
+        ctx->visited = tbox_arena_alloc_zero(ctx->arena, ctx->computed->count);
+        ctx->cyclic = tbox_arena_alloc_zero(ctx->arena, ctx->computed->count * sizeof(*ctx->cyclic));
+        if (ctx->visited == NULL || ctx->cyclic == NULL) return;
     }
-    for (const tbox_style_custom_properties *set = inherited; set != NULL; set = set->parent)
+    if (ctx->visited[index] == 2) return;
+    if (ctx->visited[index] == 1) {
+        bool cycle = false;
+        for (size_t i = 0; i < ctx->stack_count; i++) {
+            cycle |= ctx->stack[i] == index;
+            if (cycle) ctx->cyclic[ctx->stack[i]] = true;
+        }
+        return;
+    }
+    if (ctx->stack_count == TBOX_STYLE_VAR_MAX_DEPTH + 1) { ctx->cyclic[ctx->stack[0]] = true; return; }
+    ctx->visited[index] = 1;
+    ctx->stack[ctx->stack_count++] = index;
+    tbox_string_view value = ctx->computed->items[index].value;
+    tbox_css_tokenizer tokenizer;
+    tbox_css_token token;
+    tbox_css_tokenizer_init(&tokenizer, value.data, value.size);
+    for (;;) {
+        tbox_css_tokenizer_next(&tokenizer, &token);
+        if (token.type == TBOX_CSS_TOKEN_EOF) break;
+        if (token.type != TBOX_CSS_TOKEN_FUNCTION || !tbox_style_is(token.text, "var")) continue;
+        do { tbox_css_tokenizer_next(&tokenizer, &token); } while (token.type == TBOX_CSS_TOKEN_S);
+        if (token.type != TBOX_CSS_TOKEN_IDENT || !tbox_style_vars_is_custom(token.text)) continue;
+        for (size_t i = 0; i < ctx->computed->count; i++)
+            if (tbox_string_view_equal(ctx->computed->items[i].property, token.text)) { tbox_style_vars_visit(ctx, i); break; }
+    }
+    ctx->stack_count--;
+    ctx->visited[index] = 2;
+}
+
+static bool tbox_style_vars_inherited(const tbox_style_vars_context *ctx, tbox_string_view name, tbox_string_view *out) {
+    for (const tbox_style_custom_properties *set = ctx->inherited; set != NULL; set = set->parent)
+        for (size_t i = 0; i < set->count; i++)
+            if (tbox_string_view_equal(set->items[i].name, name)) { *out = set->items[i].value; return set->items[i].valid; }
+    return false;
+}
+
+static bool tbox_style_vars_declaration(tbox_style_vars_context *ctx, const tbox_css_resolved_declaration *decl, int depth, tbox_string_view *out) {
+    if (depth > TBOX_STYLE_VAR_MAX_DEPTH) return false;
+    const tbox_css_property_rule *rule = decl->registration;
+    tbox_string_view value;
+    bool valid = !decl->registered_default && tbox_style_vars_substitute_text(ctx, decl->value, depth + 1, &value);
+    if (valid) value = tbox_string_view_trim_ascii_space(value);
+    if (valid && tbox_css_cascade_is_rollback(value)) {
+        tbox_css_resolved_declaration boundary = *decl;
+        boundary.value = value;
+        tbox_css_cascade_history history = tbox_css_cascade_history_of(ctx->computed);
+        const tbox_css_resolved_declaration *next = NULL;
+        for (size_t i = 0; i < history.count; i++)
+            if (tbox_string_view_equal(history.items[i].property, decl->property) && tbox_css_cascade_rollback_allows(&history.items[i], &boundary) &&
+                (next == NULL || tbox_css_cascade_priority_compare(&history.items[i], next) >= 0)) next = &history.items[i];
+        if (next != NULL) return tbox_style_vars_declaration(ctx, next, depth + 1, out);
+        value = tbox_string_view_from_cstr("unset");
+    }
+    bool inherit = (valid && tbox_style_is(value, "inherit")) ||
+        ((rule == NULL || rule->inherits) && (decl->registered_default || (valid && tbox_style_is(value, "unset"))));
+    if (inherit && tbox_style_vars_inherited(ctx, decl->property, out)) return true;
+    if (rule == NULL) {
+        if (!valid || inherit || tbox_style_is(value, "initial")) return false;
+        *out = value;
+        return true;
+    }
+    if (valid && !inherit && !tbox_style_is(value, "initial") && !tbox_style_is(value, "unset") &&
+        tbox_style_registered_value(ctx->arena, rule->syntax, value, ctx->units, out)) return true;
+    *out = rule->initial;
+    return out->size > 0;
+}
+
+static bool tbox_style_vars_lookup(tbox_style_vars_context *ctx, tbox_string_view name, int depth, tbox_string_view *out) {
+    if (depth > TBOX_STYLE_VAR_MAX_DEPTH) return false;
+    for (size_t i = 0; i < ctx->computed->count; i++) {
+        const tbox_css_resolved_declaration *decl = &ctx->computed->items[i];
+        if (!tbox_string_view_equal(decl->property, name)) continue;
+        tbox_style_vars_visit(ctx, i);
+        if (ctx->cyclic != NULL && ctx->cyclic[i]) {
+            if (decl->registration == NULL) return false;
+            *out = decl->registration->initial;
+            return out->size > 0;
+        }
+        return tbox_style_vars_declaration(ctx, decl, depth, out);
+    }
+    return tbox_style_vars_inherited(ctx, name, out);
+}
+
+bool tbox_style_vars_value(tbox_arena *arena, const tbox_style_units *units, tbox_string_view value,
+    const tbox_css_computed_style *computed, const tbox_style_custom_properties *inherited, tbox_string_view *out) {
+    tbox_style_vars_context ctx = {.arena = arena, .units = units, .computed = computed, .inherited = inherited};
+    return tbox_style_vars_substitute_text(&ctx, value, 0, out);
+}
+
+bool tbox_style_rollbacks_present(const tbox_css_computed_style *computed,
+    const tbox_style_custom_properties *inherited, tbox_arena *arena) {
+    tbox_css_cascade_history history = tbox_css_cascade_history_of(computed);
+    tbox_style_vars_context ctx = {.arena = arena, .computed = computed, .inherited = inherited};
+    for (size_t i = 0; i < history.count; i++) {
+        tbox_string_view value;
+        if (tbox_style_vars_substitute_text(&ctx, history.items[i].value, 0, &value) && tbox_css_cascade_is_rollback(value)) return true;
+    }
+    return false;
+}
+
+bool tbox_style_custom_property_get(const tbox_style_custom_properties *set, tbox_string_view name, tbox_string_view *out) {
+    for (; set != NULL; set = set->parent)
         for (size_t i = 0; i < set->count; i++)
             if (tbox_string_view_equal(set->items[i].name, name)) {
                 *out = set->items[i].value;
@@ -152,64 +246,55 @@ static bool tbox_style_vars_lookup(tbox_arena *arena, const tbox_style_units *un
     return false;
 }
 
-bool tbox_style_custom_property_get(const tbox_style_custom_properties *set, tbox_string_view name, tbox_string_view *out) {
-    for (; set != NULL; set = set->parent)
-        for (size_t i = 0; i < set->count; i++)
-            if (tbox_string_view_equal_ascii_ci(set->items[i].name, name)) {
-                *out = set->items[i].value;
-                return true;
-            }
-    return false;
-}
-
-/* Replaces every `var(--name[, fallback])` in `text`. A reference with no
- * value and no fallback makes the whole value invalid (false). */
-static bool tbox_style_vars_substitute_text(tbox_arena *arena, const tbox_style_units *units, tbox_string_view text, const tbox_css_computed_style *computed, const tbox_style_custom_properties *inherited, int depth, tbox_string_view *out) {
-    if (!tbox_style_vars_mentions_var(text)) {
-        *out = text;
-        return true;
-    }
-    if (depth > TBOX_STYLE_VAR_MAX_DEPTH)
-        return false;
+/* Copy source slices around real function tokens. Separating substitutions
+ * preserves token boundaries: var(--n)px must never become one dimension.
+ * STRING/URL tokens stay literal, and commas/parentheses inside them do
+ * not terminate a fallback. */
+static bool tbox_style_vars_substitute_text(tbox_style_vars_context *ctx, tbox_string_view text, int depth, tbox_string_view *out) {
+    if (!tbox_style_vars_mentions_var(text)) { *out = text; return true; }
+    if (depth > TBOX_STYLE_VAR_MAX_DEPTH) return false;
     tbox_string_builder builder;
-    tbox_string_builder_init(&builder, arena, text.size + 16);
-    size_t i = 0;
-    while (i < text.size) {
-        if (i + 4 <= text.size && tbox_string_view_equal_ascii_ci(tbox_string_view_make(text.data + i, 4), tbox_string_view_from_cstr("var("))) {
-            /* Find the matching ')' and the first top-level ','. */
-            size_t j = i + 4, comma = 0;
-            int nesting = 1;
-            while (j < text.size && nesting > 0) {
-                if (text.data[j] == '(')
-                    nesting++;
-                else if (text.data[j] == ')')
-                    nesting--;
-                else if (text.data[j] == ',' && nesting == 1 && comma == 0)
-                    comma = j;
-                if (nesting > 0)
-                    j++;
+    tbox_string_builder_init(&builder, ctx->arena, text.size + 16);
+    tbox_css_tokenizer tokenizer;
+    tbox_css_token token;
+    tbox_css_tokenizer_init(&tokenizer, text.data, text.size);
+    size_t copied = 0;
+    for (;;) {
+        tbox_css_tokenizer_next(&tokenizer, &token);
+        if (token.type == TBOX_CSS_TOKEN_EOF) break;
+        if (token.type != TBOX_CSS_TOKEN_FUNCTION || !tbox_style_is(token.text, "var")) continue;
+        size_t function = token.offset;
+        do { tbox_css_tokenizer_next(&tokenizer, &token); } while (token.type == TBOX_CSS_TOKEN_S);
+        if (token.type != TBOX_CSS_TOKEN_IDENT || !tbox_style_vars_is_custom(token.text)) return false;
+        tbox_string_view name = token.text;
+        do { tbox_css_tokenizer_next(&tokenizer, &token); } while (token.type == TBOX_CSS_TOKEN_S);
+        bool fallback = token.type == TBOX_CSS_TOKEN_COMMA;
+        size_t start = token.offset + 1;
+        if (!fallback && token.type != TBOX_CSS_TOKEN_RPAREN) return false;
+        if (fallback) {
+            size_t nesting = 1;
+            for (;;) {
+                tbox_css_tokenizer_next(&tokenizer, &token);
+                if (token.type == TBOX_CSS_TOKEN_EOF) return false;
+                if (token.type == TBOX_CSS_TOKEN_FUNCTION || token.type == TBOX_CSS_TOKEN_LPAREN || token.type == TBOX_CSS_TOKEN_LBRACKET || token.type == TBOX_CSS_TOKEN_LBRACE) nesting++;
+                else if (token.type == TBOX_CSS_TOKEN_RPAREN || token.type == TBOX_CSS_TOKEN_RBRACKET || token.type == TBOX_CSS_TOKEN_RBRACE) {
+                    if (--nesting == 0) break;
+                }
             }
-            if (j >= text.size)
-                return false; /* unterminated var( */
-            size_t name_end       = comma != 0 ? comma : j;
-            tbox_string_view name = tbox_string_view_trim_ascii_space(tbox_string_view_make(text.data + i + 4, name_end - i - 4));
-            tbox_string_view value;
-            if (!tbox_style_vars_is_custom(name))
-                return false;
-            if (!tbox_style_vars_lookup(arena, units, name, computed, inherited, depth, &value)) {
-                if (comma == 0)
-                    return false;
-                if (!tbox_style_vars_substitute_text(arena, units, tbox_string_view_trim_ascii_space(tbox_string_view_make(text.data + comma + 1, j - comma - 1)), computed, inherited, depth + 1, &value))
-                    return false;
-            }
-            tbox_string_builder_append_view(&builder, value);
-            i = j + 1;
-            continue;
         }
-        tbox_string_builder_append_byte(&builder, text.data[i]);
-        i++;
+        size_t end = token.offset;
+        tbox_string_view value;
+        if (!tbox_style_vars_lookup(ctx, name, depth, &value)) {
+            if (!fallback || !tbox_style_vars_substitute_text(ctx, tbox_string_view_make(text.data + start, end - start), depth + 1, &value)) return false;
+        }
+        tbox_string_builder_append_view(&builder, tbox_string_view_make(text.data + copied, function - copied));
+        tbox_string_builder_append_byte(&builder, ' ');
+        tbox_string_builder_append_view(&builder, value);
+        tbox_string_builder_append_byte(&builder, ' ');
+        copied = end + 1;
     }
-    *out = tbox_string_builder_finish(&builder);
+    tbox_string_builder_append_view(&builder, tbox_string_view_make(text.data + copied, text.size - copied));
+    *out = tbox_string_view_trim_ascii_space(tbox_string_builder_finish(&builder));
     return true;
 }
 
@@ -235,16 +320,17 @@ tbox_css_computed_style tbox_style_vars_substitute(const tbox_css_computed_style
         }
     }
 
+    tbox_style_vars_context ctx = {.arena = arena, .units = units, .computed = computed, .inherited = inherited};
     for (size_t i = 0; i < computed->count; i++) {
         const tbox_css_resolved_declaration *decl = &computed->items[i];
         tbox_string_view value;
         bool custom = tbox_style_vars_is_custom(decl->property);
-        bool valid = custom ? tbox_style_vars_lookup(arena, units, decl->property, computed, inherited, 0, &value) :
-            tbox_style_vars_substitute_text(arena, units, decl->value, computed, inherited, 0, &value);
+        bool valid = custom ? tbox_style_vars_lookup(&ctx, decl->property, 0, &value) :
+            tbox_style_vars_substitute_text(&ctx, decl->value, 0, &value);
+        if (valid && !custom) valid = tbox_style_declaration_valid(decl->property, value);
         if (tbox_style_vars_is_custom(decl->property)) {
-            /* Custom properties keep their substituted text for children;
-             * an invalid one is simply undefined. */
-            if ((valid || decl->registration != NULL) && set != NULL) {
+            /* An invalid own value must also mask a grandparent's value. */
+            if (set != NULL) {
                 if (!valid) value = tbox_string_view_make(NULL, 0);
                 tbox_string_builder copy;
                 tbox_string_builder_init(&copy, arena, value.size + 1);

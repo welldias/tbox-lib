@@ -17,8 +17,11 @@ static tbox_css_selector_node_set select_cstr(const tbox_html_node *root, const 
     return tbox_css_selector_select(root, text, strlen(text));
 }
 
+int tbox_test_css_functional_run(void);
+int tbox_test_css_quirks_run(void);
+
 int tbox_test_css_selector_run(void) {
-    int failures = 0;
+    int failures = tbox_test_css_functional_run() + tbox_test_css_quirks_run();
 
     /* 1: type selector matches every descendant with that tag, root itself excluded. */
     {
@@ -141,7 +144,7 @@ int tbox_test_css_selector_run(void) {
             TBOX_TEST_ASSERT(set.count == expected[i]);
             tbox_css_selector_node_set_destroy(&set);
         }
-        tbox_css_selector_query *invalid = tbox_css_selector_compile("p:not(.skip.more)", strlen("p:not(.skip.more)"), NULL);
+        tbox_css_selector_query *invalid = tbox_css_selector_compile("p:not(.skip,)", strlen("p:not(.skip,)"), NULL);
         TBOX_TEST_ASSERT(invalid == NULL);
         tbox_css_selector_query_destroy(invalid);
         tbox_html_document_destroy(doc);

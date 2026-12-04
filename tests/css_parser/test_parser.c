@@ -286,13 +286,13 @@ int tbox_test_css_parser_parser_run(void) {
         tbox_css_stylesheet_destroy(ss);
     }
 
-    /* 21: :not() with a compound argument is outside this parser's
-     * one-simple-selector subset; the following ruleset still parses. */
+    /* 21: :not() accepts a compound argument and keeps the next rule. */
     {
         tbox_css_stylesheet *ss   = parse_cstr(":not(.foo.bar) { color: red; } p { color: blue; }");
         const tbox_css_ruleset *r = tbox_css_stylesheet_rulesets(ss);
-        TBOX_TEST_ASSERT(tbox_css_stylesheet_ruleset_count(ss) == 1);
-        TBOX_TEST_ASSERT(text_eq(r[0].selectors[0].simple_selectors[0].name, "p"));
+        TBOX_TEST_REQUIRE(tbox_css_stylesheet_ruleset_count(ss) == 2);
+        TBOX_TEST_ASSERT(r[0].selectors[0].simple_selectors[0].argument_selector_count == 1);
+        TBOX_TEST_ASSERT(text_eq(r[1].selectors[0].simple_selectors[0].name, "p"));
         tbox_css_stylesheet_destroy(ss);
     }
 
@@ -529,9 +529,9 @@ int tbox_test_css_parser_parser_run(void) {
             "@supports (color: red) and (gap: 1px) or (x: y) { h2 { color: red; } }"
             "span { color: blue; }");
         const tbox_css_ruleset *r = tbox_css_stylesheet_rulesets(ss);
-        const char *expected[] = { "a", "b", "u", "s", "p", "h1", "span" }; /* `b`: grid; `s`: float */
-        TBOX_TEST_ASSERT(tbox_css_stylesheet_ruleset_count(ss) == 7);
-        for (size_t i = 0; i < 7 && i < tbox_css_stylesheet_ruleset_count(ss); i++)
+        const char *expected[] = { "a", "b", "u", "s", "p", "&", "h1", "span" }; /* `b`: grid; `s`: float */
+        TBOX_TEST_ASSERT(tbox_css_stylesheet_ruleset_count(ss) == 8);
+        for (size_t i = 0; i < 8 && i < tbox_css_stylesheet_ruleset_count(ss); i++)
             TBOX_TEST_ASSERT(text_eq(r[i].selectors[0].simple_selectors[0].name, expected[i]));
         TBOX_TEST_ASSERT(tbox_css_supports(tbox_string_view_make("(filter: drop-shadow(1px 1px red))", strlen("(filter: drop-shadow(1px 1px red))"))));
         TBOX_TEST_ASSERT(tbox_css_supports(tbox_string_view_make("(filter: blur(2px))", strlen("(filter: blur(2px))"))));

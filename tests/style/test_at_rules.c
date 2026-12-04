@@ -63,7 +63,7 @@ int tbox_test_style_at_rules_run(void) {
             { "*", "anything 20px", "anything 20px", NULL },
         };
         tbox_arena arena = tbox_arena_create(0);
-        tbox_style_units units = { 20, 16, 800, 600, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0 };
+        tbox_style_units units = { 20, 16, 800, 600, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0, TBOX_STYLE_FRAME_NONE };
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
             tbox_string_view out = {0};
             TBOX_TEST_ASSERT_MSG(tbox_style_registered_value(&arena, tbox_string_view_from_cstr(cases[i].syntax), tbox_string_view_from_cstr(cases[i].value), &units, &out), cases[i].syntax);
@@ -75,7 +75,7 @@ int tbox_test_style_at_rules_run(void) {
     }
     {
         tbox_arena arena = tbox_arena_create(0);
-        tbox_style_units units = { 20, 16, 800, 600, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0 };
+        tbox_style_units units = { 20, 16, 800, 600, false, -1.0, -1.0, 1.0, TBOX_STYLE_FRAME_NONE, 0.0, 0.0, TBOX_STYLE_FRAME_NONE };
         tbox_string_view out;
         TBOX_TEST_ASSERT(!tbox_style_registered_value(&arena, tbox_string_view_from_cstr("<number>"), tbox_string_view_from_cstr("calc(25%)"), &units, &out));
         TBOX_TEST_ASSERT(!tbox_style_registered_value(&arena, tbox_string_view_from_cstr("<length>"), tbox_string_view_from_cstr("calc(2)"), &units, &out));

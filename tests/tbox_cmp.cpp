@@ -314,12 +314,14 @@ struct Options {
     const char *firefox    = NULL; /* NULL: $TBOX_CMP_FIREFOX, else "firefox" on PATH */
     int width              = 800;
     int height             = 600;
+    bool document_mode     = false;
     std::vector<std::string> only; /* fixture stems to run; empty = all */
 };
 
 static void usage(const char *argv0) {
     fprintf(stderr,
-            "Usage: %s [--size WxH] [--output DIR] [--firefox PATH] [assets_dir] [fixture...]\n"
+            "Usage: %s [--size WxH] [--output DIR] [--firefox PATH] [--document-mode] [assets_dir] [fixture...]\n"
+            "  --document-mode enables document parsing and DOCTYPE compatibility modes.\n"
             "  Captures every assets_dir/*.html in headless Firefox (the golden) and\n"
             "  renders it with tbox at the same size (default 800x600), then compares\n"
             "  them. DIR receives NAME_firefox.png, NAME_render.png and NAME_diff.png for\n"
@@ -428,7 +430,9 @@ static bool process_fixture(const Options &options, const char *firefox, const s
     if (!capture_firefox(firefox, profile, html_path, options.width, options.height, golden_path))
         return false;
 
-    if (!tbox_app_screenshot_from_files(html_path.c_str(), NULL, options.width, options.height, render_path.c_str())) {
+    tbox_context_options context_options = tbox_context_options_default();
+    context_options.html_document_mode = options.document_mode;
+    if (!tbox_app_screenshot_from_files_with_options(html_path.c_str(), NULL, options.width, options.height, render_path.c_str(), &context_options)) {
         fprintf(stderr, "[%s] failed to render (tbox_app_screenshot_from_files)\n", html_path.c_str());
         return false;
     }
@@ -567,6 +571,8 @@ int main(int argc, char **argv) {
             } else {
                 options.firefox = value;
             }
+        } else if (strcmp(arg, "--document-mode") == 0) {
+            options.document_mode = true;
         } else if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0 || arg[0] == '-') {
             usage(argv[0]);
             return arg[0] == '-' && strcmp(arg, "--help") != 0 && strcmp(arg, "-h") != 0 ? 1 : 0;

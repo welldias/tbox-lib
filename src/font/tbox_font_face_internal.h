@@ -27,6 +27,18 @@ typedef struct tbox_font_run_entry {
 } tbox_font_run_entry;
 
 struct tbox_font_face {
+    /* A logical CSS cascade, owned by the cache. Raw fallback faces and
+     * standalone loads leave owner NULL. No borrowed query view survives. */
+    tbox_font_face_cache *owner;
+    tbox_string_view family;
+    int weight;
+    double stretch, size_px;
+    bool italic;
+    unsigned fallback_generation;
+    struct tbox_font_fallback_entry *fallback_matches;
+    size_t fallback_match_count;
+    const tbox_font_face *installed[8];
+    size_t installed_count;
     FT_Face ft_face;
     FT_Glyph stroke_glyph; /* owned auxiliary outline/bitmap, replaced per stroke */
     tbox_font_shaping_options options;
@@ -81,6 +93,9 @@ void tbox_font_shaper_detach(tbox_font_face *face);
  * 0) and returns how many glyphs the whole text takes -- a caller whose
  * buffer was too small calls again with a larger one. *out_width receives
  * the total advance, letter-spacing included. */
-size_t tbox_font_shaper_run(tbox_font_face *face, tbox_string_view text, double letter_spacing, tbox_font_direction direction, tbox_glyph *out, size_t capacity, double *out_width);
+size_t tbox_font_shaper_run(tbox_font_face *face, tbox_string_view text, double letter_spacing, tbox_font_direction direction, tbox_glyph *out, size_t capacity, double *out_width, bool fragment);
+
+/* Raw shaping and orientation, bypassing the cascade and the run cache. */
+size_t tbox_font_run_raw(tbox_font_face *face, tbox_string_view text, double letter_spacing, tbox_font_direction direction, tbox_glyph *out, size_t capacity, double *out_width, bool fragment);
 
 #endif /* TBOX_FONT_FACE_INTERNAL_H */

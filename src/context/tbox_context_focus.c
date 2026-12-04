@@ -1,4 +1,5 @@
 #include "tbox_context_internal.h"
+#include "layout/tbox_layout_unsupported.h"
 
 static const tbox_html_node *tbox_context_next_node(const tbox_html_node *root, const tbox_html_node *node);
 
@@ -32,9 +33,11 @@ bool tbox_context_update_hover(tbox_context *ctx, bool has_position, double x, d
         return highlight_changed;
 
     /* A scrollbar thumb under the pointer paints its :hover variant. */
-    const tbox_html_node *thumb = has_position ? tbox_context_scrollbar_thumb_at(ctx, x, y) : NULL;
-    bool thumb_changed          = thumb != ctx->scroll_thumb_hover;
+    bool horizontal = false;
+    const tbox_html_node *thumb = has_position ? tbox_context_scrollbar_thumb_at(ctx, x, y, &horizontal) : NULL;
+    bool thumb_changed          = thumb != ctx->scroll_thumb_hover || (thumb != NULL && horizontal != ctx->scroll_thumb_hover_horizontal);
     ctx->scroll_thumb_hover     = thumb;
+    ctx->scroll_thumb_hover_horizontal = horizontal;
 
     /* `has_position == false` (pointer left the window) or nothing under
      * the point both mean "nothing hovered" -- new_hovered stays NULL in
@@ -107,6 +110,8 @@ bool tbox_context_focusable(const tbox_context *ctx, const tbox_html_node *node)
         if (ancestor->type != TBOX_HTML_NODE_ELEMENT) {
             continue;
         }
+        if (ancestor != node && tbox_layout_unsupported_message(ancestor) != NULL)
+            return false;
         if (tbox_html_node_get_attribute(ancestor, tbox_string_view_make("hidden", 6)) != NULL) {
             return false;
         }
@@ -117,7 +122,7 @@ bool tbox_context_focusable(const tbox_context *ctx, const tbox_html_node *node)
             if (!tbox_context_is_summary(direct)) return false;
         }
         const tbox_style *style = tbox_style_table_find(&ctx->styles, ancestor);
-        if (style != NULL && style->display == TBOX_STYLE_DISPLAY_NONE) {
+        if (style != NULL && (style->display == TBOX_STYLE_DISPLAY_NONE || style->display == TBOX_STYLE_DISPLAY_TABLE_COLUMN || style->display == TBOX_STYLE_DISPLAY_TABLE_COLUMN_GROUP)) {
             return false;
         }
     }

@@ -2,8 +2,10 @@
 #define TBOX_CSS_PARSER_PARSER_H
 
 #include <tbox/css_parser.h>
+#include <stdint.h>
 
 #include "tbox_css_stylesheet.h"
+#include "tbox_css_nesting.h"
 #include "tbox_css_tokenizer.h"
 #include "base/tbox_vector.h"
 
@@ -18,9 +20,22 @@ typedef struct tbox_css_parser {
     /* Cascade layers seen so far (tbox_css_layer_node, in order of first
      * mention); NULL outside tbox_css_parser_run. */
     tbox_vector *layers;
+    const tbox_css_layer_node *layers_out;
+    size_t layers_out_count;
+    tbox_vector *layer_events;
+    const tbox_css_layer_event *layer_events_out;
+    size_t layer_events_out_count;
     const tbox_css_scope *scope;
     tbox_css_property_rule *properties;
     tbox_css_named_rule *counter_styles;
+    unsigned selector_depth;
+    bool selector_argument;
+    bool inside_has;
+    const tbox_css_nesting *nesting;
+    const tbox_css_nesting *declaration_parent; /* scope bodies declare on the root */
+    bool relative_style;
+    bool relative_scope; /* permits a leading combinator, without implicit '&' */
+    unsigned rule_depth;
     /* `@keyframes` rules (tbox_css_keyframes_rule) collected while parsing;
      * NULL outside tbox_css_parser_run, which leaves the result in
      * keyframes_out (arena-allocated, NULL when there is none). */
@@ -60,6 +75,10 @@ bool tbox_css_parser_parse_standalone_selector_group(const char *input, size_t l
 /* The `index`th property @supports accepts (tbox_css_supports.c), NULL
  * past the last one. */
 const char *tbox_css_supported_property(size_t index);
+
+/* Shared validation for functional arguments and @supports selector(). */
+bool tbox_css_selector_pseudo_supported(const tbox_css_simple_selector *item);
+bool tbox_css_parse_anb(tbox_string_view text, int64_t *a, int64_t *b);
 
 #ifdef __cplusplus
 }

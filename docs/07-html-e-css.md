@@ -4,31 +4,140 @@
 > - **Código relacionado:** `src/html_parser/`, `src/css_parser/`, `src/css_selector/`, `src/css_cascade/`, `src/style/`, `src/context/tbox_ua_style.c`
 > - **Veja também:** [CSS suportado](referencia/css-suportado.md), [HTML suportado](referencia/html-suportado.md), [Layout e pintura](08-layout-e-pintura.md)
 
+text-align-last conserva start/end no estilo computado e os herda sem
+converter em left/right. O lado é resolvido pela direção inline da linha,
+inclusive com unicode-bidi plaintext; left/right continuam físicos.
+
 ## O documento HTML
 
-- **Um elemento de topo.** O parser não cria `<html>`/`<body>` implícitos, e
+- **Modo legado de fragmentos (`tbox_html_parse`).** Não cria `<html>`/`<body>` implícitos, e
   só o **primeiro** elemento do nível raiz é desenhado. Envolva tudo num
   único `<html>`, `<body>` ou `<div>`. (Um `<head>` irmão do `<body>`
   continua valendo para `<style>`, veja abaixo.)
+- **Modo de documento (`tbox_html_parse_document`).** Cria `html`, `head` e
+  `body` omitidos; metadados vão ao head e conteúdo após `</body>`/`</html>`
+  continua no mesmo body. Tags repetidas de html/body acrescentam atributos
+  ausentes, sem sobrescrever os originais. Não executa scripts.
+- **Fragmento contextual (`tbox_html_parse_fragment`).** Recebe um elemento
+  de contexto, sem alterá-lo, e devolve um documento cujos filhos são o
+  fragmento: table/tbody/tr determinam os grupos/linhas implícitos;
+  title/textarea e script/style/iframe determinam RCDATA ou texto bruto.
+  O contexto pode ser destruído após a chamada. Em documentos e fragmentos
+  contextuais, `/` em tags HTML não vazias é ignorado; o modo legado mantém
+  seu comportamento anterior. Namespaces estrangeiros continuam parciais.
 - **Tolerante.** Markup quebrado nunca faz o parse falhar. Tags
   desconhecidas viram elementos genéricos; comentários e DOCTYPE são aceitos;
   aninhamento muito profundo não estoura a pilha (a construção é iterativa).
-- **Fechamento implícito** só para `<p>` (fechado por um novo bloco como
+- **Fechamento implícito** para `<p>` (fechado por um novo bloco como
   `<div>`, `<ul>`, `<h1>`, outro `<p>`…) e `<li>` (fechado por outro `<li>`
   da mesma lista: a busca para em `<ul>`/`<ol>`/`<menu>` e em fronteiras
   como `<table>`/`<td>`/`<button>`, então o primeiro `<li>` de uma lista
-  aninhada não fecha o item de fora).
-  Feche explicitamente `<tr>`, `<td>`, `<th>` e `<option>`; o parser também
-  não insere `<tbody>`.
-- **Entidades**: numéricas (`&#233;`, `&#xE9;`) e todas as nomeadas do HTML5
-  de um codepoint (`&amp;`, `&nbsp;`, `&frac12;`…), sempre com `;` final.
-  Não são decodificadas dentro de `<script>`/`<style>`.
+  aninhada não fecha o item de fora), `<dt>`/`<dd>`, `<tr>`, `<td>`/`<th>`,
+  `<thead>`/`<tbody>`/`<tfoot>`, `<option>`, `<optgroup>` e `<rt>`/`<rp>`.
+  As buscas respeitam fronteiras de escopo: uma tabela ou lista aninhada
+  não fecha a externa. Dentro de `<table>`, `<tr>` direto ganha `<tbody>`
+  implícito e células sem linha ganham `<tr>`; `<col>` direto ganha
+  `<colgroup>`. Fragmentos de linha/célula fora de tabela continuam aceitos
+  para templates e construção por código. Seletores devem considerar esses
+  grupos reais no DOM (`table > tbody > tr`).
+- **Entidades**: as 2.231 grafias da tabela WHATWG, inclusive referências
+  de dois codepoints e grafias legadas sem `;`. Referências numéricas aceitam
+  `;` opcional e aplicam o remapeamento C1/Windows-1252 do HTML. Em atributos,
+  uma grafia legada sem `;` seguida de letra ASCII, dígito ou `=` fica
+  literal, preservando URLs como `?a=1&not=2`. Não são decodificadas dentro
+  de `<script>`/`<style>`. Tabela imutável gerada por
+  `tools/generate_html_entities.py` a partir de `entities.json` do WHATWG.
+- **Texto e entrada**: `<textarea>` e `<title>` aceitam `<` literal e
+  decodificam entidades (RCDATA); só a respectiva tag de fechamento encerra
+  o texto. CRLF/CR são normalizados para LF e o BOM UTF-8 inicial é removido
+  antes da tokenização.
 - **`<script>` não é executado.** O conteúdo é guardado como texto, mas não
   há motor de JavaScript.
+  O tokenizer usa estados próprios de dados, escape e escape duplo:
+  `<!--<script>…</script>-->` não fecha o elemento no primeiro `</script>`.
+  As transições são locais à leitura de um token de texto, sem estado global
+  e sem interpretar JavaScript. NUL no texto bruto/RCDATA vira U+FFFD; EOF
+  em uma tag incompleta não produz uma tag artificial.
 - **`<template>`** não é desenhado (`display: none`), e o conteúdo dele fica
   como filhos comuns, não num fragmento à parte (inclusive `<tr>`/`<td>` fora
   de `<table>`). É o modelo de `tbox_control_instantiate` (ver
   [Guia da API](03-guia-da-api.md#itens-classes-e-visibilidade--controlsh)).
+- **Limites restantes do parser**: tokenizer genérico ainda parcial
+  (recuperação de comentários/atributos e NUL no texto comum), namespaces
+  estrangeiros completos e fragmento próprio de template ainda pendentes.
+  A classificação quirks abaixo não certifica suas peculiaridades de CSS/layout.
+
+### Recuperação da árvore
+
+O tree builder mantém uma lista de formatação ativa na instância do
+tree builder, com marcadores para células, captions e templates. Clones de
+formatação pertencem à arena do documento e guardam os atributos do token
+original. A reconstrução e o algoritmo de adoção corrigem tags cruzadas sem
+recursão. Uma única função decide a inserção: quando o contexto exige
+foster parenting, conteúdo inválido vai antes da tabela ou para o template
+mais próximo; texto adjacente é unido. A pilha de elementos abertos pode
+divergir dos pais do DOM, portanto não pode ser reconstruída pelos pais.
+
+O modo de documento é exposto por `tbox_html_parse_document`, separado
+de `tbox_html_parse` (fragmentos). Estados antes de html/head, no head,
+depois de head, no body e após body/html controlam wrappers implícitos,
+metadados e conteúdo após fechamentos. O modo de documento ignora `/` em
+elementos HTML não vazios; fragmentos preservam a compatibilidade existente.
+Os dois modos compartilham os algoritmos de tabela e de formatação, sem
+executar scripts nem introduzir estado global.
+
+A lista de formatação cobre `a`, `b`, `code`, `em`, `i`, `s`, `small`,
+`strong` e `u`; marcadores impedem vazamento entre células, captions,
+templates e conteúdo de object. A regra de Noah's Ark limita a três as
+entradas idênticas por região (atributos comparados sem depender da ordem).
+Os limites de oito iterações de adoção e retenção dos três nós internos são
+os do algoritmo HTML, sem limitar a profundidade geral do documento.
+
+`tbox_context_options.html_document_mode` seleciona esse comportamento no
+pipeline de contexto/aplicação. O padrão permanece `false` para preservar
+as raízes de fragmentos dos consumidores atuais; `true` usa o mesmo modo
+de `tbox_html_parse_document`, inclusive para CSS coletado do head implícito.
+
+No modo de documento, `noscript` usa as regras de scripting desabilitado.
+No head, aceita whitespace, comentários, link, meta e style; conteúdo de
+corpo encerra o noscript/head e é reprocessado no body. `head`/`noscript`
+aninhados e end tags não permitidas são ignorados. Dentro de style, o
+modo de texto bruto tem precedência; no body, o fallback é HTML comum.
+
+### Compatibilidade de documentos (quirks)
+
+No fluxo inline, wbr oferece uma oportunidade explícita sem caractere
+adicionado; sozinho não produz linha ou altura. Hidden e nowrap do contexto
+são respeitados. Quebras ao redor de imagens e caixas atômicas continuam
+distintas de wbr, inclusive na medição intrínseca.
+
+Conforme o [estado inicial do HTML](https://html.spec.whatwg.org/multipage/parsing.html#the-initial-insertion-mode),
+o modo de documento classifica o primeiro DOCTYPE no estado inicial como
+no-quirks, limited-quirks ou quirks, incluindo identificadores PUBLIC/SYSTEM,
+ausência de declaração e erros que ativam force-quirks. A consulta
+`tbox_html_document_compat_mode` retorna esse valor; mutações posteriores do
+DOM não o recalculam. Fragmentos contextuais herdam o modo do documento do
+contexto; o parser legado permanece no-quirks para preservar seus contratos.
+Na árvore, uma tabela não fecha um p aberto quando o documento está em
+quirks. Seletores id/class já comparam sem caixa ASCII nesse modo (veja
+Seletores). O layout aplica altura usada border-box de células em quirks
+e ausência do strut em quirks/limited-quirks. Height percentual em quirks
+atravessa blocos auto no referencial horizontal, com barreiras de tabela,
+posicionamento e tipos de container descritas no capítulo de layout.
+Em quirks, decoração de texto dos ancestrais para na tabela. A decoração
+declarada na própria tabela continua se propagando para suas células;
+no-quirks e limited-quirks preservam a propagação normal.
+A resolução da árvore em quirks calcula primeiro a cor de html/body para
+que tabelas sem color próprio usem a cor de body, inclusive quando estão
+antes ou fora dele após mutações. A consulta é local à resolução e passa
+pela cascata/var/keywords comuns. Color explícito, inherit/unset e rollback
+conservam sua semântica; initial na tabela usa essa referência de body.
+Sem body, a referência é a cor inicial da UA. A resolução isolada de um
+estilo, que recebe somente o pai e as declarações daquele nó, não tem essa
+referência do documento. Nenhum keyword CSS proprietário é exposto.
+Outras peculiaridades de
+dimensionamento/line boxes continuam parciais; não há certificação de
+compatibilidade completa com páginas legadas.
 
 ## SVG inline
 
@@ -87,10 +196,11 @@ user-agent < user < autor < autor-inline
   todas as camadas, e uma camada posterior vence uma anterior; nas
   `!important` a ordem se inverte (camada anterior vence, e qualquer camada
   vence a regra fora de camada). A ordem é a da primeira menção; as
-  subcamadas de `a` vêm antes das regras diretas de `a`. Cada folha tem a
-  própria ordem: o CSS da aplicação e o CSS do documento não compartilham
-  nomes de camada. `tbox_css_ruleset.layer` guarda a posição (0 = fora de
-  camada).
+  subcamadas de `a` vêm antes das regras diretas de `a`. A ordem e os nomes
+  são compartilhados pelas folhas da mesma origem. `tbox_css_ruleset.layer`
+  guarda o rank local da folha (0 = fora de camada);
+  `tbox_css_resolved_declaration.layer_order` guarda a ordem efetiva.
+
 - `<style>` é procurado no documento inteiro, inclusive num `<head>`.
 - `<link rel="stylesheet" href="...">` lê CSS de arquivo local na abertura do
   contexto. `<link>` e `<style>` obedecem à ordem do documento; a folha CSS
@@ -103,13 +213,59 @@ user-agent < user < autor < autor-inline
   arquivo CSS. Exemplos: `tests/assets/cascade-link-and-import.html` e
   `html-base-href.html`.
 
+Para compartilhar camadas entre folhas, a folha preserva sua árvore de
+camadas, inclusive declarações vazias e anônimas. A cascata monta a ordem
+conjunta por origem e ordem das fontes; nomes iguais sob o mesmo pai se
+unem, enquanto camadas anônimas permanecem distintas. Ranks locais da folha
+não são alterados. A declaração resolvida guarda a ordem efetiva usada na
+comparação. A resolução da árvore de estilos prepara essa união uma vez
+na arena do frame; consultas avulsas usam a própria arena temporária. Cópias
+privadas das fontes/folhas guardam os mapas sem mutar as folhas originais.
+Cada menção de camada também preserva sua condição global, inclusive
+reaberturas. A união percorre essas menções em ordem e ignora `@media`
+inativo, reavaliando largura, altura e preferência de movimento no frame.
+Condições por elemento (`@container`) participam da ordem global mesmo
+sem contêiner correspondente; um `@media` externo continua sendo aplicado.
+O mesmo mecanismo atende uma única folha com camadas condicionais.
+A participação de condições por elemento segue
+[CSS Cascade 5 §6.4.3](https://www.w3.org/TR/css-cascade-5/#layer-order).
+
 ### A folha user-agent
+
+Os defaults de table/tr/td/th e grupos usam os papéis CSS próprios. Um
+display CSS explícito comum desativa a interpretação legada pela tag;
+o fallback sem UA continua disponível quando não houve declaração.
+Essa distinção acompanha cada estilo, sem estado global. Após keywords e
+rollback, floats, posicionados absolutos/fixos, itens Flex/Grid e a raiz
+html recebem blockification: inline-table passa a table, inline-flex/grid
+a flex/grid e inline/inline-block/papéis internos a block. Inline-block
+perde sua natureza flow-root nessa conversão, conforme Display 3. Fragmentos
+legados não adquirem semântica de raiz html só por serem diagramados sozinhos.
+Referência: [CSS Display 3 §2.7–2.8](https://www.w3.org/TR/css-display-3/#transformations).
+
+Nos elementos substituídos já tratados como imagem (img e input type=image),
+papéis internos de tabela computam para inline antes da blockification.
+O conteúdo substituído conserva seu construtor de imagem também com um
+display table externo; não passa pelo construtor de grade. Os demais
+elementos substituídos seguem os pacotes de controles/recursos correspondentes.
+
+Td/th com nowrap recebem white-space:nowrap como hint, abaixo das
+declarações CSS explícitas e dos longhands de wrapping. Em quirks, um
+atributo width de comprimento não zero troca esse hint por normal. Os
+atributos width/height de célula fornecem dimensões não zero (inclusive
+percentuais) quando o CSS não declarou a dimensão física/lógica. CSS auto,
+initial e inherit continuam vencendo o atributo. A leitura desses hints é
+local à resolução de estilo, sem estado global. Referência:
+[HTML Rendering — Tables](https://html.spec.whatwg.org/multipage/rendering.html#tables-2).
 
 É o "estilo padrão do navegador": `display` de cada elemento, tamanhos e
 negrito de `<h1>`–`<h6>`, margens de `<p>`, recuo de listas, `<pre>`
 monoespaçado, `<mark>` amarelo, controles de formulário como `inline-block`
 etc. É gerada pela biblioteca (não há arquivo externo) e os valores
-numéricos vêm de `tbox_ua_style_config`:
+numéricos vêm de `tbox_ua_style_config`. Elementos semânticos de bloco
+(article/aside/main/nav/header/footer/section/search/hgroup/figure/figcaption,
+html/form/blockquote/menu/dl/dt/dd/address) têm `display: block` explícito,
+para que `revert` restaure esse valor em vez do inicial `inline`:
 
 ```c
 tbox_context_options options = tbox_context_options_default();
@@ -148,6 +304,26 @@ de novo, e `font: 16px monospace` fica com 16px
 
 ## Regras e at-rules
 
+### CSS nesting
+
+Regras aninhadas são emitidas como regras comuns na ordem do documento.
+Cada `&` referencia uma lista imutável de seletores do pai na arena da
+folha, sem expandir combinações cartesianas. A referência guarda a maior
+especificidade do pai, calculada uma vez. Combinadores iniciais e seletores
+sem `&` recebem a relação implícita com o pai. Declarações antes/depois de
+regras aninhadas formam segmentos separados, preservando a posição e os
+pseudo-elementos do seletor original; `&` explícito representa elementos.
+Grupos media/supports/container/layer/starting-style preservam esse contexto.
+O aninhamento de regras é limitado a 64 e não introduz estado global.
+`&` fora de uma regra pai equivale a `:scope`, com especificidade zero.
+Uma tabela temporária por matching evita reavaliar referências repetidas;
+ela não sobrevive à chamada. Ao entrar em `@scope`, o parser separa o
+contexto de seletores do contexto de declarações: o início ainda usa a
+regra pai, mas limite/corpo usam `&` como `:where(:scope)`. Declarações
+diretas recebem um seletor da raiz com especificidade zero; uma regra de
+estilo dentro do escopo estabelece novamente seu próprio pai de nesting. Escapes e
+namespaces mantêm as limitações gerais dos seletores. Não há CSSOM.
+
 - **`@media`**: `screen`/`all`, listas com vírgula, `and`/`not`,
   `min-`/`max-width`, `min-`/`max-height`, `orientation`
   (`px`, `em`, `rem`), `aspect-ratio` (com `min-`/`max-`) e
@@ -179,7 +355,7 @@ de novo, e `font: 16px monospace` fica com 16px
   (`tbox_css_cascade_resolve_starting_style_in_viewport`) é o ponto de
   partida da transição. Vale em todas as propriedades que transicionam
   (ver [Transições e animações](#transições-e-animações)); a forma aninhada
-  dentro de uma regra (CSS nesting) não é suportada.
+  dentro de uma regra preserva o seletor e a ordem das declarações.
 - **`@layer`**: `@layer a, b;`, `@layer a { … }`, nomes com ponto
   (`a.b`), camadas anônimas (`@layer { … }`), aninhamento com `@media` nos
   dois sentidos e `@import … layer(nome)`/`layer`. Um prelúdio inválido
@@ -227,10 +403,14 @@ de novo, e `font: 16px monospace` fica com 16px
 - **`@supports`**: `not`/`and`/`or` (misturar `and` e `or` sem parênteses
   invalida a regra), `(propriedade: valor)` e `selector()`. É decidido uma
   vez, no parse (`tbox_css_supports`): o que a tbox suporta não muda. Uma
-  declaração é verdadeira quando a tbox resolve a **propriedade** (tabela
-  em `tbox_css_supports.c`, igual à [referência](referencia/css-suportado.md))
-  e custom properties sempre; o valor não é validado, exceto os que
-  enganariam a detecção: `display` fora dos valores suportados,
+  declaração exige uma **propriedade** conhecida e um valor aceito pela
+  validação compartilhada com a cascata. Display, cores, dimensões,
+  espaçamentos, fonte e opacidade reutilizam seus parsers; famílias como
+  pintura, composição, SVG e OpenType usam seus validadores especializados.
+  Custom properties aceitam inclusive valor vazio. `var()` de sintaxe
+  válida adia a validação até a substituição. Famílias sem validador de
+  gramática ainda conservam detecção parcial, documentada no catálogo.
+  Também ficam falsos os casos que enganariam a detecção:
   `transform` com funções 3D (`rotateX/Y`, `rotate3d`, `matrix3d`,
   `translateZ`/`translate3d`, `scaleZ`/`scale3d`, `perspective`: a tbox só
   as achata, então a página deve seguir o caminho 2D; as 2D são
@@ -259,8 +439,14 @@ de novo, e `font: 16px monospace` fica com 16px
   seus limites. Sem início, um `<style>` usa seu pai como raiz; CSS sem nó
   proprietário usa o elemento raiz do documento. Um escopo interno sem
   início reutiliza a raiz externa. Seletores com `:scope` explícito podem
-  referenciar ancestrais externos. Sem `&` ou combinador inicial implícito
-  (`> p`); escreva `:scope > p`. Permanecem as limitações gerais dos seletores.
+  referenciar ancestrais externos. `&` no corpo/limite seleciona a raiz com
+  especificidade zero; combinadores iniciais (`> p`) usam `:scope`. Dentro
+  de estilo, o início usa o pai de nesting, inclusive descendência implícita.
+  Declarações diretas equivalem a `:where(:scope)` e podem se intercalar com
+  regras. A raiz nunca é um limite de si mesma. Permanecem as limitações
+  gerais dos seletores. A semântica segue
+  [CSS Nesting §3.3.1](https://www.w3.org/TR/css-nesting-1/#nesting-at-scope)
+  e [CSS Cascade 6](https://drafts.csswg.org/css-cascade-6/#scope-atrule).
 - **`@property --nome`**: exige `syntax` e `inherits`; `initial-value` é
   obrigatório salvo com `syntax: '*'`. Aceita um tipo simples: `<length>`,
   `<color>`, `<number>`, `<percentage>`, `<length-percentage>`, `<angle>`,
@@ -308,19 +494,46 @@ no parser de supports e continua falsa. Fixtures: `tests/assets/cascade-scope-an
 
 ## Seletores
 
+A implementação usa listas de seletores na AST para `:is()`,
+`:where()`, `:not()` e `:has()`, alocadas na arena da folha/consulta.
+`:is()`/`:where()` descartam ramos inválidos; `:not()`/`:has()` exigem
+listas válidas, sem pseudo-elementos. A especificidade de is/not/has usa
+o maior ramo válido, independentemente de qual casar; where pesa zero.
+O matcher propaga dependências de estado/posição dessas listas para
+as guardas de compartilhamento de estilo. O limite de aninhamento de
+funções é 64; ramos que excedem o limite são rejeitados, e listas tolerantes
+podem descartá-los.
+
+`nth-child`/`nth-last-child` usam a mesma AST para a lista estrita de
+`of <seletores>`: primeiro filtram os irmãos, depois aplicam An+B no
+subconjunto, exigindo que o próprio elemento pertença ao filtro. A
+especificidade soma uma pseudo-classe ao maior ramo do filtro. As formas
+`nth-of-type`/`nth-last-of-type` continuam sem cláusula of.
+
+Em documentos quirks, somente os seletores `#id` e `.classe` comparam os
+valores sem distinguir caixa ASCII. Limited-quirks, no-quirks e o parser
+legado preservam a comparação exata. O índice agrupa nomes de id/classe
+sem caixa para produzir candidatos em ambos os modos; o matcher decide
+quais realmente casam. Seletores de atributo e APIs DOM de id/class não
+mudam sua comparação por causa do modo de compatibilidade.
+
 - Tipo, universal, `#id`, `.classe`, atributo (`[a]`, `[a=v]`, `^=`, `$=`,
   `*=`, com modificadores `i`/`s`).
 - Combinadores: descendente, `>`, `+`, `~`.
 - Estruturais: `:root`, `:first-child`, `:last-child`, `:only-child`,
   `:empty`, `:first-of-type`, `:last-of-type`, `:only-of-type`,
   `:nth-child()`, `:nth-of-type()`, `:nth-last-child()`,
-  `:nth-last-of-type()` (com `an+b`, `odd`, `even`).
+  `:nth-last-of-type()` (com `an+b`, `odd`, `even`); child/last-child
+  aceitam `of <lista de seletores>`.
 - Estado: `:hover`, `:active`, `:focus`, `:focus-visible`, `:focus-within`, `:checked`,
   `:disabled`, `:enabled`, `:required`, `:optional`, `:link`/`:any-link`
-  (todo link é não visitado), `:lang()`. Em `<option>`, `:checked` é a
+  (todo link é não visitado; `:visited` é válido e nunca casa), `:lang()`. Em `<option>`, `:checked` é a
   opção escolhida agora no select (não o atributo `selected`) e `:disabled`
   inclui opções de um `<optgroup disabled>`.
-- `:not()` com um seletor simples.
+- `:is()`/`:where()` com listas tolerantes; `:not()` com listas de
+  seletores complexos; `:has()` com listas relativas (descendentes,
+  filhos e irmãos). Não admite has aninhado nem pseudo-elementos nessas
+  listas. `@supports selector()` usa as mesmas regras para esses argumentos.
 - Pseudo-elementos: `::marker`, `::before`, `::after` e `::first-letter`
   (também na forma CSS2 com um `:`); pesam como seletor de tipo na especificidade.
   As partes dos controles de formulário (`::slider-thumb`, `::selection`,
@@ -346,8 +559,15 @@ pseudo-elemento, que têm um índice próprio por nome
 índice pode servir ao elemento (o `::before`/`::after` da folha do user
 agent é só de `<q>`), ela volta sem alocar nada. Uma regra fora
 desses baldes não tem seletor que possa casar, então o resultado é o
-mesmo; a comparação segue a do matcher (tag sem caixa, id e classe com
-caixa). Num elemento de tabela isso são ~6 seletores em vez de 171.
+mesmo. Os baldes de tag/id/classe usam comparação ASCII sem caixa; em
+no-quirks/limited-quirks o matcher filtra candidatos id/classe com caixa
+diferente. Em quirks, esses candidatos também podem casar.
+
+Limites: `:has()` percorre a região de descendentes/irmãos por candidato,
+sem índice relacional ou cache; páginas com muitos candidatos e subárvores
+grandes podem ter custo quadrático. Escapes CSS e namespaces continuam
+parciais. Pseudo-classes desconhecidas fora das listas funcionais ainda
+seguem o contrato legado de nunca casar, sem invalidar todo o grupo.
 
 ### Conteúdo gerado (`::before`/`::after`)
 
@@ -404,7 +624,10 @@ arquivos especializados; veja [Organização do código](dev/organizacao-do-codi
 
 - **Unidades**: `px`, `em`, `rem`, `ex`/`ch` (altura-x e avanço do "0" da face regular da `font-family`, medidos pelo contexto; 0,5em sem fontes), `pt`,
   `pc`, `in`, `cm`, `mm`, `Q`, `%`, `vw`/`vh`/`vmin`/`vmax` (e as variantes
-  `sv*`/`lv*`/`dv*`, iguais ao tamanho da janela), `cqw`/`cqh`/`cqi`/`cqb`/
+  `sv*`/`lv*`/`dv*`, iguais ao tamanho da janela). `vi`/`vb` e as variantes
+  `svi`/`svb`, `lvi`/`lvb`, `dvi`/`dvb` seguem os eixos do writing-mode do elemento raiz, inclusive em descendentes
+  com outro modo de escrita.
+  Também há `cqw`/`cqh`/`cqi`/`cqb`/
   `cqmin`/`cqmax` (1% do content box do contêiner de consulta mais próximo
   naquele eixo — `inline-size` ou `size` para o eixo inline, só `size` para
   o de bloco; sem contêiner medido, caem nas `sv*`).
@@ -417,11 +640,11 @@ arquivos especializados; veja [Organização do código](dev/organizacao-do-codi
   limitadas aos casos descritos na referência. `pow()`, `sqrt()`, `exp()` e
   `log()` avaliam números sem unidade dentro de cálculos de comprimento,
   como `calc(pow(2, 3) * 10px)`; domínios inválidos e valores não finitos
-  são rejeitados. `hypot()` aceita até oito números ou comprimentos com
-  unidades compatíveis. `abs()` preserva o tipo do número/comprimento e
+  são rejeitados. `hypot()` aceita até oito números, comprimentos ou ângulos
+  com tipos compatíveis. `abs()` preserva o tipo do número/comprimento/ângulo e
   `sign()` retorna -1, zero ou 1. As constantes `pi`/`e` podem ser usadas
   dentro de cálculos, como `calc(pi * 10px)`. `round()`, `mod()` e
-  `rem()` aceitam números ou comprimentos resolvidos em pixels. `round()`
+  `rem()` aceitam números, comprimentos resolvidos em pixels ou ângulos. `round()`
   oferece `nearest` (padrão, empate para cima), `up`, `down` e `to-zero`.
   `mod()` segue o sinal do divisor e `rem()` o do dividendo; percentuais e
   limites pendentes nessas operações ficam de fora. `sin()`/`cos()`/`tan()`
@@ -452,11 +675,18 @@ arquivos especializados; veja [Organização do código](dev/organizacao-do-codi
   0,75. O valor final é limitado a 0–1; resultados em unidades de comprimento
   e valores não finitos são rejeitados. Outras propriedades numéricas ainda
   não passam por esse avaliador.
-- **Palavras-chave globais**: `inherit`, `initial`, `unset` (`revert` age
-  como `unset`), também via `all`, que as aplica a toda propriedade que a
-  tbox resolve (custom properties ficam de fora); uma declaração de
-  prioridade maior de uma propriedade específica ainda vence. O `display`
-  inicial é `inline`, como no CSS.
+- **Funções escalares e ângulos**: `abs`, `hypot`, `round`, `mod` e `rem`
+  preservam o tipo angular; `sign` de ângulo retorna um número. Argumentos
+  misturando ângulos, comprimentos e números são rejeitados. A conversão
+  para graus acontece antes da operação, mantendo o tipo até o consumidor.
+- **Palavras-chave globais**: `inherit`, `initial`, `unset`, `revert` e
+  `revert-layer`. Rollback recupera candidatos da origem/camada anterior,
+  inclusive componentes de shorthands, aliases lógicos, `all` e fallback de
+  `var()`. `all` exclui custom properties, `direction` e `unicode-bidi`;
+  declarações específicas com prioridade maior permanecem. O suporte usa
+  o catálogo de campos de estilo; metadados de propriedades específicas
+  ainda são ampliados nas etapas correspondentes (incluindo zoom e listas
+  de animação). O `display` inicial é `inline`.
 - **Cores**: nomes CSS, hexadecimal (`#rgb`, `#rrggbb`), `rgb()`/`hsl()` nas duas
   sintaxes, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`,
   `color(srgb ...)`/`color(srgb-linear ...)`, `color-mix()`
@@ -466,8 +696,41 @@ arquivos especializados; veja [Organização do código](dev/organizacao-do-codi
   `color-scheme` herdado: escuro só com `dark` sem `light`, já que o
   ambiente prefere claro; vale em qualquer propriedade, inclusive vindo de
   `var()`). `color-scheme` não muda as cores da UA (controles, barras).
+- **Custom properties**: nomes são sensíveis à caixa. `initial` cria um
+  valor inválido que bloqueia o ancestral, enquanto `inherit`/`unset`
+  recuperam a cadeia herdada; rollback usa candidatos da cascata. A
+  substituição preserva os limites dos tokens: `var(--n)px` não cria uma
+  dimensão; use `calc(var(--n) * 1px)`. Strings e URLs literais não são
+  substituídas. O grafo de dependências inclui fallbacks não utilizados;
+  propriedades em ciclos ficam inválidas, permitindo fallback no consumidor.
+  Um valor vazio definido não dispara fallback. A resolução tem limite de
+  16 níveis; escapes CSS completos e ciclos com dependências de propriedades
+  nativas (por exemplo font-size) continuam pendentes.
 - **Herança e valores iniciais** seguem o CSS: `color`, fonte, `text-align`
   etc. herdam; `background`, `border`, `margin` não.
+
+### Validação e rollback
+
+Declarações básicas passam por uma validação compartilhada entre cascata,
+supports e substituição de variáveis. Valores inválidos conhecidos são
+descartados antes de vencer a cascata; se a invalidade só aparece após
+`var()`, o valor torna-se `unset`. A validação começa por display, cores,
+tamanhos, margens/padding/insets, fonte e opacidade e reutiliza os parsers
+de valores. Famílias especializadas conservam seus validadores próprios.
+
+A implementação de rollback retém as declarações candidatas quando há
+`revert`, `revert-layer` ou substituição por `var()`. O resultado público
+continua com uma declaração por nome; o histórico privado pertence à mesma
+arena e permite recuperar valores de origens/camadas anteriores. A seleção
+por origem remove também o autor inline; a seleção por camada usa o nível
+normal da camada como limite, inclusive quando o rollback é important.
+Shorthands, aliases e `all` são projetados nos campos que compartilham;
+fronteiras de campos separam contribuições parcialmente sobrepostas.
+Dependências de fonte/cor são resolvidas antes de recalcular `em` e
+`currentColor`. O catálogo é o mesmo dos keywords; campos ainda ausentes
+continuam como trabalho das famílias correspondentes. Não há mutação de
+folhas ou estado global. Estilos com rollback efetivo usam o caminho sem
+compartilhamento; var comum conserva o compartilhamento existente.
 
 ### Compartilhamento de estilo
 

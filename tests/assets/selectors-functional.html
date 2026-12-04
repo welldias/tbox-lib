@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Functional selectors</title>
+<style>
+body { font: 16px sans-serif; color: #24364b; background: #f3f6fa; margin: 24px; }
+h1 { font-size: 26px; margin: 0 0 12px; }
+.card { padding: 12px; margin: 12px 0; border: 2px solid #bbc9d8; background: white; }
+h2 { font-size: 18px; margin: 0 0 8px; }
+p { margin: 6px 0; }
+:where(#example) { color: crimson; }
+body { color: #24364b; }
+:is(.card, :unknown-selector) > h2 { color: #315b88; }
+.card:has(> .ready) { border-color: #218358; }
+.card:not(:has(.ready), .muted) { border-color: #b77c18; }
+.card:has(+ .muted) { background: #fff7e8; }
+.note:is(.note, #never-present) { color: #176c45; }
+.note.note { color: crimson; }
+</style></head><body id="example">
+<h1>Functional selectors</h1>
+<section class="card"><h2>:has() finds a child</h2><p class="ready">Ready: this card has a green border.</p></section>
+<section class="card"><h2>:not() accepts a selector list</h2><p>This card has no ready child and precedes a muted card.</p></section>
+<section class="card muted"><h2>:is() and :where() specificity</h2><p class="note">Green wins using the most specific valid :is() branch.</p></section>
+</body></html>

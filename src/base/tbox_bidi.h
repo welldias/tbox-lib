@@ -1,7 +1,7 @@
 #ifndef TBOX_BASE_BIDI_H
 #define TBOX_BASE_BIDI_H
 
-/* The Unicode Bidirectional Algorithm (UAX #9, Unicode 16.0), over
+/* The Unicode Bidirectional Algorithm (UAX #9, Unicode 18.0), over
  * codepoints: the layout runs it per paragraph and reorders each line
  * (docs/09-texto-e-fontes.md, "Texto bidirecional"). No allocation
  * outside the calls themselves; the tables are `static const` data. */

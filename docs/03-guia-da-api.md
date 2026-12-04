@@ -13,7 +13,26 @@ Inclua tudo com:
 Este capítulo é um mapa. A descrição completa de cada função (casos de
 borda, NULL, vida dos ponteiros) está no comentário dela no header.
 
+text-align-last acrescenta START e END ao fim de tbox_style_text_align_last,
+sem renumerar os valores existentes; continuam lógicos na herança. Código
+que inspeciona o enum deve tratar esses valores além de LEFT/RIGHT.
+
 ## Convenções que valem para toda a API
+
+A rolagem em dois eixos acrescenta delta_x a tbox_input_event.data.scroll e
+scroll_content_left/scroll_content_width a tbox_layout_box. Inicialize
+eventos com zero/designadores e recompile consumidores dessas estruturas.
+Snap/overscroll acrescentam a tbox_style os campos overscroll_x,
+scroll_snap_type_x e scroll_snap_align_inline. Essa extensão também exige
+recompilar consumidores binários; o alinhamento existente conserva block.
+O recorte independente acrescenta clip_axis a tbox_paint_op: BOTH (zero),
+X ou Y. Inicialização zerada conserva o recorte retangular nos dois eixos;
+consumidores da display list precisam tratar o eixo aberto e recompilar.
+As partes acrescentam min_width a tbox_style_part_style para dimensionar
+o polegar horizontal; consumidores binários dessa estrutura devem recompilar.
+Na geometria de tabelas, margin_box inclui o wrapper com caption; border_box,
+padding_box e content_box descrevem somente a grade. Não houve campo público
+novo para esse ajuste.
 
 - **Strings de entrada** são `const char *` + tamanho ou `tbox_string_view`
   (`tbox_string_view_make(ptr, len)`); não precisam terminar em NUL, salvo
@@ -54,6 +73,17 @@ controles (`tbox_style_part_style`, na mesma arena da `tbox_style_table`);
 leia com `tbox_style_part_find`. `color_declared`/`background_declared`
 dizem se a folha declarou a cor (senão vale a cor embutida do controle). O
 campo altera o tamanho de `tbox_style`: recompile consumidores.
+
+`tbox_style_display` acrescenta table/inline-table e os oito papéis internos
+de tabela ao fim do enum, preservando os valores numéricos anteriores.
+Hierarquias explícitas e wrappers anônimos usam a grade comum. Wrappers
+expostos têm node=NULL, inclusive ao diagramar uma célula isolada.
+Switches do consumidor devem aceitar os novos valores.
+`display_table_override`, `display_blockified` e
+`display_before_blockification` acompanham a resolução de display: o
+primeiro impede o fallback pela tag e os demais conservam o tipo anterior
+para posição estática. Esses campos ampliam tbox_style: recompile os
+consumidores e inicialize estilos manuais com zero.
 
 `tbox_html_node.element.focus_visible` é estado de execução mantido pelo
 contexto, não um atributo HTML; seletores o consultam junto do nó focado.
@@ -394,6 +424,12 @@ obtém por `tbox_app_context(app)`; sem janela, você o abre direto.
 | `tbox_context_close(ctx)` | Libera documento, folhas e arena de frame. Não toca `fonts`/`images`. |
 | `tbox_context_document(ctx)` | O `tbox_html_document`, necessário para mutar o DOM. |
 
+Para documentos com html/head/body omitidos, use
+`options.html_document_mode = true` em `tbox_context_open_with_options` ou
+nas funções `tbox_app_*_with_options`. O padrão é `false`, preservando o
+contrato de fragmentos. O campo novo exige recompilar consumidores da
+struct `tbox_context_options`.
+
 ### Eventos de ponteiro e teclado
 
 Com `tbox_app`, ele chama estas funções para você. Sem janela, você as
@@ -405,7 +441,8 @@ frame é necessário.
 | `tbox_context_dispatch_click(ctx, x, y)` | Clique: foco, controles, handlers `on_click` com bubbling |
 | `tbox_context_update_hover(ctx, has_pos, x, y)` | Posição do ponteiro → `:hover` |
 | `tbox_context_set_active_at(ctx, pressed, x, y)` | Pressionar/soltar → `:active` |
-| `tbox_context_scroll(ctx, x, y, dy)` | Roda do mouse |
+| `tbox_context_scroll(ctx, x, y, dy)` | Rolagem vertical; wrapper da versão com dois eixos |
+| `tbox_context_scroll_axes(ctx, x, y, dx, dy)` | Deltas físicos em CSS pixels, com encadeamento independente por eixo |
 | `tbox_context_scrollbar_press/_drag/_release` | Barra de rolagem |
 | `tbox_context_drag_select_at`, `_color_drag`, `_range_drag`, `_datetime_drag` | Arrastos em campos e popups |
 | `tbox_context_dispatch_key(ctx, const tbox_key_event *)` | Tecla lógica (`tbox_key` em `input.h`) |
@@ -432,6 +469,12 @@ e decide.
 `element.tag_name` e `element.attributes[attribute_count]`. Nomes de tag e
 atributo estão em minúsculas.
 
+O parser insere `tbody`/`tr`/`colgroup` omitidos em contexto de tabela.
+Para percorrer linhas, prefira as APIs `tbox_table_*` em vez de assumir
+que todo filho direto de `table` é `tr`. Árvores montadas por código ainda
+podem conter linhas diretas. Texto de `title`/`textarea` usa RCDATA, e
+referências HTML seguem as regras específicas de texto e de atributos.
+
 | Função | Uso |
 |---|---|
 | `tbox_html_document_root(doc)` | Raiz do documento. |
@@ -449,6 +492,9 @@ atributo estão em minúsculas.
 | `tbox_html_node_has_attribute`, `_set_bool_attribute(doc, node, nome, on)` | Atributos booleanos (`hidden`, `disabled`…). |
 | `tbox_html_node_has_class`, `_add_class`, `_remove_class`, `_toggle_class` | `classList`. |
 | `tbox_html_parse` / `tbox_html_document_destroy` | Parser avulso, sem pipeline. |
+| `tbox_html_parse_document(input, tamanho)` | Documento com html/head/body implícitos e recuperação de conteúdo fora do body. |
+| `tbox_html_parse_fragment(input, tamanho, contexto)` | Filhos de fragmento contextual; o elemento de contexto não é alterado nem emprestado ao resultado. |
+| `tbox_html_document_compat_mode(doc)` | NO_QUIRKS, LIMITED_QUIRKS ou QUIRKS, fixado no parse; NULL/legado retornam NO_QUIRKS. Peculiaridades de CSS/layout ainda parciais. |
 
 Toda mutação feita por estas funções (ou por `controls.h`) avança
 `tbox_html_document_revision(doc)`, e o `tbox_app` desenha um frame quando
@@ -463,6 +509,26 @@ nesse caso peça o frame. Cada nó aponta para o seu documento em
 > mutáveis; os handlers também recebem o nó já não-`const`.
 
 ## 4. Consultas — `css_selector.h` e `html_xpath.h`
+
+`tbox_css_simple_selector` inclui `argument_selectors`,
+`argument_selector_count` e `functional` para as listas de is/where/not/has.
+Esses dados pertencem à arena da folha/consulta. O campo legado
+`negated_selector` continua disponível em not com um único item simples.
+O tamanho da AST pública mudou: recompile consumidores e inicialize a
+estrutura inteira com zero ao construir seletores manualmente.
+
+`tbox_style.root_writing_mode` preserva os eixos da raiz para `vi`/`vb`,
+independentemente do modo de escrita de um descendente. O novo campo
+altera o tamanho de `tbox_style`; recompile consumidores.
+
+O campo `tbox_css_simple_selector.nesting` é uma referência opaca do `&`,
+pertencente à arena da folha/consulta (NULL representa scope). O campo
+`tbox_css_resolved_declaration.layer_order` guarda o rank efetivo da camada
+na combinação de fontes e condições globais; zero usa o rank estrutural
+local do ruleset, preservando ASTs
+montadas manualmente. Essas adições alteram tamanhos públicos: recompile
+consumidores. As funções de cascata mantêm os ponteiros de regras/seletores
+nas folhas originais, sem emprestar cópias temporárias das fontes.
 
 ```c
 tbox_css_selector_node_set set =
@@ -491,6 +557,14 @@ tbox_css_selector_node_set_destroy(&set);
 | `tbox_raster_fill_rect`, `_text_run`, `_image`, `_fill_rounded_rect` | Primitivas, para quem escreve seu próprio backend. |
 
 ## 6. Recursos — `font.h` e `image.h`
+
+O pedido de fonte acrescenta `characters` (view do cluster, válida somente
+durante o resolver) e `fallback` (autoriza uma substituta instalada).
+Inicialize campos novos com zero se não os usar. Glifos acrescentam `font`:
+NULL usa a face do run, outro valor identifica a face de fallback e tem a
+vida do cache. As structs cresceram e clientes precisam ser recompilados.
+Listas de famílias diferentes podem devolver faces lógicas distintas com
+os mesmos bytes primários; repetir a mesma chave conserva o ponteiro.
 
 Só necessários quando você usa `tbox_context` direto (o `tbox_app` cria os
 seus).

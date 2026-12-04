@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Font fallback by grapheme</title>
+<style>
+@font-face{font-family:TboxASCII;src:url('../../external/liberation-sans/TboxFallbackASCII.ttf')}
+@font-face{font-family:TboxFull;src:url('../../external/liberation-sans/LiberationSans-Regular.ttf')}
+@font-face{font-family:TboxVariant;src:url('../../external/liberation-sans/TboxFallbackVariant.ttf')}
+*{box-sizing:border-box}body{margin:20px;font:16px Arial;background:#edf1f6;color:#172a42}
+h1{font-size:22px;margin:0 0 14px}.grid{display:grid;grid-template-columns:360px 360px;gap:14px}
+section{height:152px;padding:14px;background:white;border:1px solid #bac8db}
+h2{font-size:14px;margin:0 0 12px;color:#405877}p{margin:0;font:30px TboxASCII,TboxFull;line-height:38px}
+input,textarea{font:26px TboxASCII,TboxFull;width:290px;padding:4px;border:1px solid #91a3bb;border-radius:0}
+textarea{height:80px;resize:none}.variant{font-family:TboxASCII,TboxVariant}.word{width:64px;background:#edf1f6}
+</style>
+<h1>Font fallback by grapheme</h1>
+<div class="grid">
+<section><h2>Missing letters use the next family</h2><p>AΩB — Привет</p></section>
+<section><h2>Base and combining marks use one face</h2><p>é á̧ ö</p></section>
+<section><h2>Input shares the displayed advances</h2><input value="AΩB é"></section>
+<section><h2>Textarea uses the same font selection</h2><textarea>AΩB é
+Привет</textarea></section>
+<section><h2>Variation fixture: 0 + VS16 selects B</h2><p class="variant">0️ 0 B</p></section>
+<section><h2>Font changes keep the word together</h2><p class="word">AVΩAV</p></section>
+</div>

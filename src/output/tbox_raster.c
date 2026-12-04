@@ -709,7 +709,7 @@ static void tbox_raster_text_run_clipped(uint32_t *pixels, int32_t buffer_width,
 
     if (glyph_count > 0) {
         for (size_t i = 0; i < glyph_count; i++)
-            tbox_raster_glyph(&target, mutable_face, glyphs[i].id, origin.x + glyphs[i].x, baseline_y + glyphs[i].y, glyphs[i].orient, glyphs[i].scale);
+            tbox_raster_glyph(&target, glyphs[i].font != NULL ? (tbox_font_face *)glyphs[i].font : mutable_face, glyphs[i].id, origin.x + glyphs[i].x, baseline_y + glyphs[i].y, glyphs[i].orient, glyphs[i].scale);
         return;
     }
     tbox_arena scratch = tbox_arena_create(0);
@@ -717,7 +717,7 @@ static void tbox_raster_text_run_clipped(uint32_t *pixels, int32_t buffer_width,
     size_t shaped_count;
     if (tbox_font_shape(&scratch, face, text, letter_spacing, TBOX_FONT_DIRECTION_AUTO, 0.0, 0, &shaped, &shaped_count, NULL))
         for (size_t i = 0; i < shaped_count; i++)
-            tbox_raster_glyph(&target, mutable_face, shaped[i].id, origin.x + shaped[i].x, baseline_y + shaped[i].y, shaped[i].orient, shaped[i].scale);
+            tbox_raster_glyph(&target, shaped[i].font != NULL ? (tbox_font_face *)shaped[i].font : mutable_face, shaped[i].id, origin.x + shaped[i].x, baseline_y + shaped[i].y, shaped[i].orient, shaped[i].scale);
     tbox_arena_destroy(&scratch);
 }
 
@@ -1002,6 +1002,10 @@ static bool tbox_raster_rect_covers(tbox_rect outer, tbox_rect inner) {
  * same pixels it would on the screen. */
 static void tbox_raster_paint_into(const tbox_raster_target *t, const tbox_paint_op *op, tbox_rect region) {
     tbox_paint_op shifted = *op;
+    if (shifted.has_clip && shifted.clip_axis != TBOX_PAINT_CLIP_BOTH) {
+        shifted.clip = tbox_raster_clip_rect(op, tbox_raster_target_rect(t));
+        shifted.clip_axis = TBOX_PAINT_CLIP_BOTH;
+    }
     tbox_paint_path shifted_path;
     if (op->path != NULL) {
         shifted_path = *op->path;
@@ -1156,7 +1160,7 @@ static void tbox_raster_backdrop(const tbox_raster_target *t, const tbox_paint_o
     if (op->filters == NULL || op->filters->count == 0 || op->color.a == 0 || tbox_raster_rect_empty(op->rect))
         return;
     tbox_rect out = tbox_raster_rect_intersect(tbox_raster_rect_grow(op->rect, 0.0), region);
-    if (op->has_clip) out = tbox_raster_rect_intersect(out, op->clip);
+    if (op->has_clip) out = tbox_raster_clip_rect(op, out);
     if (op->has_rounded_clip) out = tbox_raster_rect_intersect(out, op->rounded_clip);
     out = tbox_raster_rect_intersect(tbox_raster_rect_grow(out, 0.0), tbox_raster_target_rect(t));
     if (tbox_raster_rect_empty(out))
@@ -1246,7 +1250,7 @@ static size_t tbox_raster_paint_transformed(const tbox_raster_target *t, const t
     /* a pixel more around the content: the edges blend into transparent */
     content = tbox_raster_rect_grow(content, 1.0);
     tbox_rect out = tbox_raster_rect_intersect(tbox_raster_rect_grow(tbox_raster_transform_bounds(m, content), 0.0), region);
-    if (op->has_clip) out = tbox_raster_rect_intersect(out, op->clip);
+    if (op->has_clip) out = tbox_raster_clip_rect(op, out);
     if (op->has_rounded_clip) out = tbox_raster_rect_intersect(out, op->rounded_clip);
     out = tbox_raster_rect_intersect(tbox_raster_rect_grow(out, 0.0), tbox_raster_target_rect(t));
     if (tbox_raster_rect_empty(out))
@@ -1296,7 +1300,7 @@ static size_t tbox_raster_paint_layer(const tbox_raster_target *t, const tbox_di
     tbox_rect inner = tbox_raster_rect_intersect(tbox_raster_rect_grow(region, extent), space);
     tbox_rect area  = tbox_raster_rect_intersect(tbox_raster_rect_grow(content, extent), inner);
     tbox_rect out   = tbox_raster_rect_intersect(area, region);
-    if (op->has_clip) out = tbox_raster_rect_intersect(out, op->clip);
+    if (op->has_clip) out = tbox_raster_clip_rect(op, out);
     if (op->has_rounded_clip) out = tbox_raster_rect_intersect(out, op->rounded_clip);
     out = tbox_raster_rect_intersect(tbox_raster_rect_grow(out, 0.0), area);
     if (tbox_raster_rect_empty(out))

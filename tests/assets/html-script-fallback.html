@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Script parsing and fallback</title>
+<style>
+body { margin: 24px; font: 16px sans-serif; color: #24364b; background: #f3f6fa; }
+h1 { font-size: 26px; }
+section { margin: 16px 0; padding: 16px; border: 1px solid #b8c8d9; background: white; }
+p { margin: 8px 0; }
+code { color: #315b88; }
+</style>
+<noscript><style>.fallback { color: #176c45; }</style></noscript>
+<script type="application/json"><!--<script><p>This is script data, not a visible paragraph.</p></script>--></script>
+</head>
+<body>
+<h1>Script parsing and fallback</h1>
+<section><h2>Script data stays inert</h2>
+<p>The double-escaped closing tag stays inside the script.</p>
+<p>This card appears after the real closing tag.</p></section>
+<section><h2>HTML fallback</h2>
+<noscript><p class="fallback">Scripts are disabled. This fallback is visible.</p></noscript>
+<p>The head fallback supplies the green text color.</p></section>
+</body></html>

@@ -73,13 +73,14 @@ static hb_feature_t tbox_font_harfbuzz_off(hb_tag_t tag) {
     return (hb_feature_t){ .tag = tag, .value = 0, .start = HB_FEATURE_GLOBAL_START, .end = HB_FEATURE_GLOBAL_END };
 }
 
-size_t tbox_font_shaper_run(tbox_font_face *face, tbox_string_view text, double letter_spacing, tbox_font_direction direction, tbox_glyph *out, size_t capacity, double *out_width) {
+size_t tbox_font_shaper_run(tbox_font_face *face, tbox_string_view text, double letter_spacing, tbox_font_direction direction, tbox_glyph *out, size_t capacity, double *out_width, bool fragment) {
     tbox_font_harfbuzz *hb = (tbox_font_harfbuzz *)face->shaper;
     *out_width             = 0.0;
     if (hb == NULL || text.size == 0)
         return 0;
 
     hb_buffer_clear_contents(hb->buffer);
+    hb_buffer_set_flags(hb->buffer, fragment ? HB_BUFFER_FLAG_DO_NOT_INSERT_DOTTED_CIRCLE : HB_BUFFER_FLAG_DEFAULT);
     hb_buffer_add_utf8(hb->buffer, text.data, (int)text.size, 0, (int)text.size);
     if (face->options.language != 0)
         hb_buffer_set_language(hb->buffer, hb_ot_tag_to_language(face->options.language));

@@ -6,6 +6,25 @@
 
 ## Arenas em vez de `free` individual
 
+O fallback de fontes mantém os bytes internados e todas as faces no cache
+do chamador. Glifos podem apontar para essas faces: o cache continua tendo
+de viver mais que o contexto e suas listas de pintura. Mapas de matching
+e caches de runs pertencem às faces, com invalidação por geração ao
+registrar fontes; não há estado de matching global nem ponteiros para a
+view temporária passada ao resolver.
+
+A referência à cor de body em quirks é um valor local da resolução de
+estilos, copiado para os resultados; nenhum ponteiro para essa variável
+fica no frame. A medida intrínseca de célula usa um resultado privado da
+chamada síncrona de layout, restrito ao nó receptor, também sem reter a
+variável do chamador.
+
+Quando uma tabela exige wrappers anônimos, a árvore privada, seus estilos,
+mapa de identidade e índices pertencem à arena do frame. Estilos originais
+são emprestados; os anônimos são resolvidos na mesma arena. A identidade das
+caixas é restaurada antes da devolução ao contexto. Não há ponteiros para
+o container temporário da pilha; caixas sintéticas têm node=NULL.
+
 O tbox aloca quase tudo em **arenas**: blocos grandes de memória dos quais
 objetos são recortados e que são liberados de uma vez. Não existe `free`
 de um nó, de uma caixa ou de uma op. Isso torna o pipeline rápido e simples,
@@ -26,6 +45,47 @@ e define as regras abaixo.
 | `tbox_css_selector_node_set`, `tbox_xpath_node_set` | consultas | `_destroy` | Os nós apontados seguem as regras do DOM. |
 
 ## Consequências práticas
+
+Dividir inline ao redor de blocos cria somente nós privados de ligação na
+arena do frame. A tabela sobreposta empresta estilos e subárvores originais;
+antes de retornar, as caixas voltam a apontar para os nós originais.
+Nenhuma cópia recebe mutação pública do DOM ou aparece nos callbacks. Cópias
+e registros de identidade são descartados no reset do frame.
+
+O estado de rolagem mantém dois eixos na mesma entrada por nó, alocada no
+contexto e liberada no seu fechamento. Limites de overflow e translações
+vivem na árvore do frame; nenhum cache global ou ponteiro entre frames foi
+introduzido para o eixo horizontal.
+
+O handle reservado do resultado de cascata contém arena e histórico privado
+quando rollback/var precisa dos candidatos vencidos. Property/value também
+são copiados nesse histórico, inclusive os de style inline temporário.
+Projeções de rollback e estilos intermediários vivem na arena do frame;
+nenhum ponteiro do histórico sobrevive ao destroy do resultado. O caminho
+com rollback efetivo não cria modelos de compartilhamento.
+
+Views privadas usadas na projeção emprestam o histórico durante a chamada;
+o callback de resolução não as destrói. O grafo de variáveis e a pilha de
+resolução pertencem à avaliação e à arena do frame, sem cache global nem
+ponteiros retidos entre frames.
+
+
+Referências de nesting e metadados de camadas pertencem à arena da folha
+CSS. A tabela de matching de `&` vive só durante a chamada. A união de
+camadas entre fontes usa a arena do frame na resolução de árvore, ou a
+arena temporária da consulta avulsa, sem mutar folhas. Resultados da cascata
+copiam o rank efetivo em `layer_order`; ponteiros ruleset/selector continuam
+emprestados das folhas originais, não das cópias privadas de fontes.
+Eventos de menção/condição pertencem à arena da folha. Mapas privados
+registram viewport e preferência de movimento; podem ser reutilizados na
+mesma combinação/ordem de fontes e são reconstruídos ao mudar os parâmetros.
+
+`tbox_html_parse_document` e `tbox_html_parse_fragment` devolvem documentos
+donos de suas arenas, liberados por `tbox_html_document_destroy`. No segundo,
+o contexto é lido somente durante a chamada; wrapper temporário, clones de
+formatação, atributos e textos pertencem ao resultado. Destruir o documento
+de contexto depois do parse não invalida o fragmento. Pilhas, marcadores e
+estados de inserção são por parser, sem novo estado global mutável.
 
 - **Mutação longa faz a memória crescer.** Uma UI que troca textos ou cria e
   remove nós milhares de vezes numa sessão aumenta a arena do documento até

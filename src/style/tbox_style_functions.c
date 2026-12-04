@@ -46,7 +46,7 @@ static bool tbox_style_calc_arguments(tbox_style_calc_parser *p, tbox_style_calc
 /* Finite scalars and lengths folded to px; percentages/bounds require
  * layout and are deliberately excluded from stepped operations. */
 static bool tbox_style_calc_scalar(tbox_style_calc_value value) {
-    return !value.angle && value.bounds == 0 && value.percent == 0.0 && isfinite(value.px);
+    return value.bounds == 0 && value.percent == 0.0 && isfinite(value.px);
 }
 
 static bool tbox_style_calc_operand(tbox_style_calc_parser *p, tbox_style_calc_value *out) {
@@ -129,7 +129,8 @@ static bool tbox_style_calc_operand(tbox_style_calc_parser *p, tbox_style_calc_v
         if (!tbox_style_calc_arguments(p, values, 8, &count))
             return false;
         for (size_t i = 0; i < count; i++) {
-            if (!tbox_style_calc_scalar(values[i]) || (f < 4 && !values[i].number) || values[i].number != values[0].number)
+            if (!tbox_style_calc_scalar(values[i]) || (f < 4 && !values[i].number) ||
+                values[i].number != values[0].number || values[i].angle != values[0].angle)
                 return false;
             args[i] = values[i].px;
         }
@@ -161,7 +162,7 @@ static bool tbox_style_calc_operand(tbox_style_calc_parser *p, tbox_style_calc_v
         }
         if (!isfinite(result))
             return false;
-        *out = (tbox_style_calc_value){ result, 0.0, f == 6 || values[0].number, 0, 0.0, 0.0, false };
+        *out = (tbox_style_calc_value){ result, 0.0, f == 6 || values[0].number, 0, 0.0, 0.0, f != 6 && values[0].angle };
         return true;
     }
     static const char *const stepped[] = { "round(", "mod(", "rem(" };
@@ -208,7 +209,8 @@ static bool tbox_style_calc_operand(tbox_style_calc_parser *p, tbox_style_calc_v
             args[1] = (tbox_style_calc_value){ 1.0, 0.0, true, 0, 0.0, 0.0, false };
             count   = 2;
         }
-        if (count != 2 || !tbox_style_calc_scalar(args[0]) || !tbox_style_calc_scalar(args[1]) || args[0].number != args[1].number || args[1].px == 0.0)
+        if (count != 2 || !tbox_style_calc_scalar(args[0]) || !tbox_style_calc_scalar(args[1]) ||
+            args[0].number != args[1].number || args[0].angle != args[1].angle || args[1].px == 0.0)
             return false;
         double a = args[0].px, b = args[1].px, result;
         if (f == 0) {
@@ -240,7 +242,7 @@ static bool tbox_style_calc_operand(tbox_style_calc_parser *p, tbox_style_calc_v
         }
         if (!isfinite(result))
             return false;
-        *out = (tbox_style_calc_value){ result, 0.0, args[0].number, 0, 0.0, 0.0, false };
+        *out = (tbox_style_calc_value){ result, 0.0, args[0].number, 0, 0.0, 0.0, args[0].angle };
         return true;
     }
     /* Comparison functions fold compatible affine expressions or retain

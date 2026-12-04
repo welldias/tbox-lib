@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CSS table roles</title>
+<style>
+body { margin:20px; font:14px/20px sans-serif; color:#123456; }
+h1 { margin:0 0 18px; font-size:24px; line-height:30px; }
+.grid { display:grid; grid-template-columns:220px 220px 220px; gap:18px; }
+section { height:190px; }
+p { margin:0 0 10px; }
+.table { display:table; width:190px; border-spacing:3px; border:1px solid #234; }
+.row { display:table-row; }
+.cell { display:table-cell; padding:3px; background:#dce8ef; }
+.header { display:table-header-group; }
+.body { display:table-row-group; }
+.footer { display:table-footer-group; }
+.header .cell { background:#286e98; color:white; }
+.footer .cell { background:#238653; color:white; }
+.caption { display:table-caption; text-align:left; }
+.bottom .caption { caption-side:bottom; }
+.fixed .table { table-layout:fixed; }
+.columns { display:table-column-group; }
+.column { display:table-column; width:60px; }
+.inline .table { display:inline-table; width:auto; vertical-align:baseline; }
+.small .table { width:auto; }
+</style>
+</head>
+<body>
+<h1>CSS table roles</h1>
+<div class="grid">
+<section><p>Two rows and two columns</p><div class="table"><div class="row"><div class="cell">A</div><div class="cell">B</div></div><div class="row"><div class="cell">C</div><div class="cell">D</div></div></div></section>
+<section><p>Header and footer visual order</p><div class="table"><div class="footer"><div class="row"><div class="cell">Footer</div></div></div><div class="body"><div class="row"><div class="cell">Body</div></div></div><div class="header"><div class="row"><div class="cell">Header</div></div></div></div></section>
+<section class="bottom"><p>Caption below the grid</p><div class="table"><div class="caption">Bottom caption</div><div class="row"><div class="cell">Cell</div></div></div></section>
+<section class="fixed"><p>Fixed column from CSS</p><div class="table"><div class="columns"><div class="column"></div></div><div class="row"><div class="cell">60px</div><div class="cell">Remaining width</div></div></div></section>
+<section class="inline"><p>Inline table uses first row baseline</p><p>Text <span class="table"><span class="row"><span class="cell">First</span></span><span class="row"><span class="cell">Second</span></span></span></p></section>
+<section class="small"><p>Automatic width with caption</p><div class="table"><div class="caption">Caption</div><div class="row"><div class="cell">Shrink</div><div class="cell">to fit</div></div></div></section>
+</div>
+</body>
+</html>
